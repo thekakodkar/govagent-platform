@@ -183,6 +183,22 @@ def assign_plan(session: Session, actor: Actor, tenant_id: UUID, plan_id: UUID) 
     return tenant
 
 
+def plan_payload(plan: Plan) -> dict[str, Any]:
+    return {
+        "id": str(plan.id),
+        "code": plan.code,
+        "name": plan.name,
+        "max_agents": plan.max_agents,
+        "monthly_tco_ceiling_usd": str(plan.monthly_tco_ceiling_usd),
+        "retention_days": plan.retention_days,
+        "features": plan.features or {},
+    }
+
+
+def list_plans(session: Session) -> list[Plan]:
+    return list(session.scalars(select(Plan).order_by(Plan.code)).all())
+
+
 def list_tenants(session: Session) -> list[Tenant]:
     return list(session.scalars(select(Tenant).order_by(Tenant.created_at)).all())
 

@@ -18,8 +18,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from govagent_platform.config import get_settings
+from govagent_platform.db import begin_authenticate
 from govagent_platform.domain.models import Identity, OidcProvider, Tenant, TenantMembership
+from govagent_platform.security.context import Actor
+from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
+
+_LOCATOR_SCHEMES = ("stub://", "secret://", "vault://")
 
 
 def start_oidc(session: Session, issuer: str) -> dict[str, str]:
@@ -77,6 +82,78 @@ def _scope_for(session: Session, identity: Identity) -> tuple[str, str | None]:
     if len(usable) != 1:
         raise ServiceError(401, "Authentication required")
     return "tenant", str(usable[0].tenant_id)
+
+
+def _provider_payload(row: OidcProvider) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "issuer": row.issuer,
+        "client_id": row.client_id,
+        "tenant_id": str(row.tenant_id) if row.tenant_id else None,
+        "stub": row.client_secret_locator.startswith("stub://"),
+    }
+
+
+def list_sign_in_providers(session: Session) -> list[dict[str, Any]]:
+    """Issuers a signed-out browser may offer. Locators stay in the database."""
+
+    begin_authenticate(session)
+    rows = session.scalars(select(OidcProvider).order_by(OidcProvider.issuer)).all()
+    return [_provider_payload(row) for row in rows]
+
+
+def list_tenant_providers(session: Session, actor: Actor) -> list[dict[str, Any]]:
+    if actor.tenant_id is None:
+        raise ServiceError(403, "Tenant scope is required")
+    rows = session.scalars(
+        select(OidcProvider)
+        .where(OidcProvider.tenant_id == actor.tenant_id)
+        .order_by(OidcProvider.issuer)
+    ).all()
+    return [_provider_payload(row) for row in rows]
+
+
+def create_oidc_provider(
+    session: Session,
+    actor: Actor,
+    *,
+    issuer: str,
+    client_id: str,
+    client_secret_locator: str,
+    tenant_id: UUID | None,
+) -> OidcProvider:
+    cleaned_issuer = issuer.strip()
+    cleaned_client = client_id.strip()
+    locator = client_secret_locator.strip()
+    if not cleaned_issuer.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        raise ServiceError(422, "Issuer must be an https URL")
+    if not cleaned_client:
+        raise ServiceError(422, "client_id is required")
+    if not locator.startswith(_LOCATOR_SCHEMES):
+        raise ServiceError(422, "client_secret_locator must be a stub://, secret://, or vault:// reference")
+    if actor.scope == "tenant":
+        if actor.tenant_id is None or tenant_id != actor.tenant_id:
+            raise ServiceError(403, "Tenant scope is required")
+    elif actor.scope != "platform":
+        raise ServiceError(403, "Forbidden")
+    row = OidcProvider(
+        tenant_id=tenant_id,
+        issuer=cleaned_issuer,
+        client_id=cleaned_client,
+        client_secret_locator=locator,
+    )
+    session.add(row)
+    session.flush()
+    write_audit(
+        session,
+        actor=actor,
+        action="oidc_provider.create",
+        target_type="oidc_provider",
+        target_id=str(row.id),
+        after={"issuer": row.issuer, "client_id": row.client_id, "tenant_id": str(tenant_id) if tenant_id else None},
+        tenant_id=None if actor.scope == "platform" else actor.tenant_id,
+    )
+    return row
 
 
 def _sign(payload: dict[str, Any]) -> str:

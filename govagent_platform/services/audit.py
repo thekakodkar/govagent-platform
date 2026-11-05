@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from govagent_platform.domain.models import AuditEvent
@@ -37,3 +38,25 @@ def write_audit(
     session.add(event)
     session.flush()
     return event
+
+
+def audit_payload(row: AuditEvent) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "tenant_id": str(row.tenant_id) if row.tenant_id else None,
+        "action": row.action,
+        "target_type": row.target_type,
+        "target_id": row.target_id,
+        "actor_scope": row.actor_scope,
+        "actor_id": str(row.actor_id) if row.actor_id else None,
+        "before": row.before,
+        "after": row.after,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def list_audit_events(session: Session, *, limit: int = 200) -> list[AuditEvent]:
+    bounded = max(1, min(limit, 200))
+    return list(
+        session.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(bounded)).all()
+    )

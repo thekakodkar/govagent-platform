@@ -114,6 +114,15 @@ def require(permission: str):
     return dependency
 
 
+def require_any(*permissions: str):
+    def dependency(actor: Actor = Depends(current_actor)) -> Actor:
+        if not any(actor.has(permission) for permission in permissions):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return actor
+
+    return dependency
+
+
 def role_codes_for_identity(session: Session, identity_id: UUID) -> list[str]:
     """Used by login to decide platform versus tenant scope. Caller sets the GUC."""
 

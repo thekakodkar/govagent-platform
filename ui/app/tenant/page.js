@@ -1,101 +1,65 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { api } from "../../lib/api";
+import { useSession } from "../../components/Console";
+import { Badge, Banner } from "../../components/ui";
 
-const api = process.env.NEXT_PUBLIC_PLATFORM_API || "http://127.0.0.1:8070";
-
-async function call(path, options) {
-  const response = await fetch(`${api}${path}`, {
-    credentials: "include",
-    headers: { "content-type": "application/json" },
-    ...options,
-  });
-  const text = await response.text();
+async function optional(path) {
   try {
-    return { status: response.status, body: text ? JSON.parse(text) : null };
+    return await api(path);
   } catch {
-    return { status: response.status, body: text };
+    return null;
   }
 }
 
-export default function TenantPage() {
-  const [policies, setPolicies] = useState([]);
-  const [agents, setAgents] = useState([]);
-  const [tools, setTools] = useState([]);
-  const [documentText, setDocumentText] = useState('{"metadata":{"agent_name":"Draft"}}');
-  const [policyId, setPolicyId] = useState("");
-  const [reasons, setReasons] = useState("");
-  const [agentId, setAgentId] = useState("");
-  const [task, setTask] = useState("record the note");
-  const [evaluation, setEvaluation] = useState(null);
-  const [approvalId, setApprovalId] = useState("");
-  const [voteResult, setVoteResult] = useState(null);
+export default function OverviewPage() {
+  const session = useSession();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
 
-  async function refresh() {
-    setPolicies((await call("/tenant/v1/policies")).body || []);
-    setAgents((await call("/tenant/v1/agents")).body || []);
-    setTools((await call("/tenant/v1/tools")).body || []);
-  }
+  useEffect(() => {
+    Promise.all([
+      optional("/tenant/v1/policies"),
+      optional("/tenant/v1/agents"),
+      optional("/tenant/v1/approvals"),
+      optional("/tenant/v1/executions"),
+      optional("/tenant/v1/financials/risk-overview"),
+    ]).then(([policies, agents, approvals, executions, financials]) => {
+      setData({ policies: policies || [], agents: agents || [], approvals: approvals || [], executions: executions || [], financials });
+    }).catch((exc) => setError(exc.message));
+  }, []);
 
-  async function draft() {
-    const result = await call("/tenant/v1/policies", {
-      method: "POST",
-      body: JSON.stringify({ name: "console-draft", document: JSON.parse(documentText) }),
-    });
-    setReasons(JSON.stringify(result.body, null, 2));
-    if (result.body && result.body.id) setPolicyId(result.body.id);
-  }
-
-  async function activate() {
-    const result = await call(`/tenant/v1/policies/${policyId}/activate`, { method: "POST" });
-    setReasons(JSON.stringify(result.body, null, 2));
-  }
-
-  async function evaluate(event) {
-    event.preventDefault();
-    const result = await call(`/tenant/v1/agents/${agentId}/evaluate`, {
-      method: "POST",
-      body: JSON.stringify({ task }),
-    });
-    setEvaluation(result.body);
-  }
-
-  async function vote(decision) {
-    const result = await call(`/tenant/v1/approvals/${approvalId}/votes`, {
-      method: "POST",
-      body: JSON.stringify({ decision }),
-    });
-    setVoteResult(result.body);
-  }
+  const plan = session?.tenant?.plan;
+  const active = data?.policies?.find((row) => row.status === "active");
+  const pending = data?.approvals?.filter((row) => row.status === "pending").length || 0;
+  const spend = data?.financials?.total_spend_usd ?? data?.financials?.month_spend_usd ?? null;
 
   return (
-    <main>
-      <h1>Tenant console</h1>
-      <p><a href="/">Operator home</a></p>
-      <button type="button" onClick={refresh}>Refresh policies, agents, and tools</button>
-      <h2>Policies</h2>
-      <pre>{JSON.stringify(policies, null, 2)}</pre>
-      <textarea value={documentText} onChange={(event) => setDocumentText(event.target.value)} rows={8} cols={70} />
+    <>
       <div>
-        <button type="button" onClick={draft}>Draft</button>
-        <input value={policyId} onChange={(event) => setPolicyId(event.target.value)} placeholder="policy id" />
-        <button type="button" onClick={activate}>Activate</button>
+        <h1 className="page-title">{session?.tenant?.display_name || "Tenant"}</h1>
+        <p className="lede">{session?.tenant?.slug} · {session?.tenant?.isolation_tier} · {session?.tenant?.region || "no region"}</p>
       </div>
-      <pre>{reasons}</pre>
-      <h2>Agents and tools</h2>
-      <pre>{JSON.stringify({ agents, tools }, null, 2)}</pre>
-      <h2>Evaluate</h2>
-      <form onSubmit={evaluate}>
-        <input value={agentId} onChange={(event) => setAgentId(event.target.value)} placeholder="agent id" />
-        <input value={task} onChange={(event) => setTask(event.target.value)} />
-        <button type="submit">Evaluate</button>
-      </form>
-      <pre>{evaluation ? JSON.stringify(evaluation, null, 2) : ""}</pre>
-      <h2>Approval vote</h2>
-      <input value={approvalId} onChange={(event) => setApprovalId(event.target.value)} placeholder="approval id" />
-      <button type="button" onClick={() => vote("APPROVED")}>Approve</button>
-      <button type="button" onClick={() => vote("REJECTED")}>Reject</button>
-      <pre>{voteResult ? JSON.stringify(voteResult, null, 2) : ""}</pre>
-    </main>
+      <Banner tone="error">{error}</Banner>
+      <section className="grid grid-4">
+        <article className="card kpi"><span>Active policy</span><strong>{active ? `v ${active.floor_version ?? "—"}` : "None"}</strong></article>
+        <article className="card kpi"><span>Agents</span><strong>{data ? data.agents.length : "…"}{plan ? ` / ${plan.max_agents}` : ""}</strong></article>
+        <article className="card kpi"><span>Monthly ceiling</span><strong>{plan ? `$${plan.monthly_tco_ceiling_usd}` : "—"}</strong></article>
+        <article className="card kpi"><span>Pending approvals</span><strong>{data ? pending : "…"}</strong></article>
+      </section>
+      <section className="card">
+        <h2>Recent executions</h2>
+        {!data ? <p className="loading">Loading the tenant…</p> : data.executions.length === 0 ? <p className="empty">No executions yet. <Link href="/tenant/runtime/">Run one</Link>.</p> : (
+          <ul>
+            {data.executions.slice(0, 5).map((row) => (
+              <li key={row.trace_id}><Badge value={row.status} /> <span className="mono">{row.trace_id}</span></li>
+            ))}
+          </ul>
+        )}
+        {spend !== null ? <p>Recorded spend signal: {String(spend)}</p> : null}
+      </section>
+    </>
   );
 }

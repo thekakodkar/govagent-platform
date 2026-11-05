@@ -1,5 +1,12 @@
 # govagent-platform changelog
 
+## 0.5.0
+
+- Governance console served on the same origin as the API. Session cookies stay HttpOnly and SameSite=Lax.
+- Operator and tenant read APIs for session, plans, global policies, audit, approvals, executions, members, roles, HITL assignments, and OIDC providers.
+- Operators can provision the first tenant admin. Dedicated databases stay rejected.
+- Container startup runs Alembic before the API. Optional `PLATFORM_BOOTSTRAP_EMAIL` creates the first operator without putting the password on argv.
+
 ## 0.4.0
 
 - Standalone repository. Tests live in `tests/`. `govagent[enterprise]` is pinned to `>=3.0.3,<3.2.0` from PyPI.

@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+ui/node_modules
+ui/.next
+ui/out
+ui/test-results
+tests
+*.md
+!README.md
+!CHANGELOG.md

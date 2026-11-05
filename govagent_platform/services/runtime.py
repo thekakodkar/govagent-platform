@@ -125,6 +125,30 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
     }
 
 
+def list_executions(session: Session, actor: Actor) -> list[dict]:
+    if actor.tenant_id is None:
+        raise ServiceError(403, "Tenant scope is required")
+    rows = list(
+        session.scalars(
+            select(ExecutionSnapshotRow)
+            .where(ExecutionSnapshotRow.tenant_id == actor.tenant_id)
+            .order_by(ExecutionSnapshotRow.created_at.desc())
+            .limit(200)
+        ).all()
+    )
+    return [_execution_summary(row) for row in rows]
+
+
+def _execution_summary(row: ExecutionSnapshotRow) -> dict:
+    return {
+        "trace_id": row.trace_id,
+        "agent_id": str(row.agent_id) if row.agent_id else None,
+        "status": row.status,
+        "task_input": row.task_input,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
 def execution_payload(session: Session, actor: Actor, trace_id: str) -> dict:
     if actor.tenant_id is None:
         raise ServiceError(403, "Tenant scope is required")
@@ -133,7 +157,10 @@ def execution_payload(session: Session, actor: Actor, trace_id: str) -> dict:
         raise ServiceError(404, "Execution not found")
     return {
         "trace_id": row.trace_id,
+        "agent_id": str(row.agent_id) if row.agent_id else None,
         "status": row.status,
+        "task_input": row.task_input,
         "metrics": row.metrics,
         "guards_evaluated": row.guards_evaluated,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
     }

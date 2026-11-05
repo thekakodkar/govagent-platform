@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from govagent_platform.authz.permissions import (
+    PLATFORM_AUDIT_READ_META,
     PLATFORM_PLANS_WRITE,
     PLATFORM_POLICIES_WRITE,
     PLATFORM_TENANTS_READ,
@@ -20,26 +21,33 @@ from govagent_platform.config import SettingsError, get_settings
 from govagent_platform.db import begin_authenticate
 from govagent_platform.domain.models import Identity, Tenant, TenantMembership
 from govagent_platform.security.context import Actor
-from govagent_platform.security.dependencies import get_db, require, role_codes_for_identity
+from govagent_platform.security.dependencies import current_actor, get_db, require, role_codes_for_identity
 from govagent_platform.security.passwords import verify_password
 from govagent_platform.security.sessions import COOKIE_NAME, sign_session
+from govagent_platform.services.audit import audit_payload, list_audit_events
+from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.isolation import IsolationRejected, promote
+from govagent_platform.services.memberships import MembershipServiceError, provision_tenant_admin
+from govagent_platform.services.oidc import create_oidc_provider, finish_oidc, list_sign_in_providers, start_oidc
 from govagent_platform.services.policies import (
     PolicyServiceError,
     activate_global_policy,
     draft_global_policy,
+    global_policy_payload,
+    list_global_policies,
 )
-from govagent_platform.services.errors import ServiceError
-from govagent_platform.services.isolation import IsolationRejected, promote
-from govagent_platform.services.oidc import finish_oidc, start_oidc
 from govagent_platform.services.retention import purge_expired
+from govagent_platform.services.session_view import describe_session
 from govagent_platform.services.tenants import (
     TenantServiceError,
     assign_plan,
     create_plan,
     create_tenant,
     get_tenant,
+    list_plans,
     list_tenants,
     metadata,
+    plan_payload,
     suspend_tenant,
 )
 
@@ -85,7 +93,19 @@ class GlobalPolicyBody(BaseModel):
     document: dict
 
 
-def _service_error(exc: TenantServiceError | PolicyServiceError) -> HTTPException:
+class TenantAdminBody(BaseModel):
+    email: str
+    display_name: str
+    password: str = Field(min_length=8)
+
+
+class OidcProviderBody(BaseModel):
+    issuer: str
+    client_id: str
+    client_secret_locator: str
+
+
+def _service_error(exc: TenantServiceError | PolicyServiceError | MembershipServiceError) -> HTTPException:
     detail: dict | str
     reasons = getattr(exc, "reasons", None)
     if reasons:
@@ -93,6 +113,19 @@ def _service_error(exc: TenantServiceError | PolicyServiceError) -> HTTPExceptio
     else:
         detail = exc.detail
     return HTTPException(status_code=exc.status_code, detail=detail)
+
+
+@router.get("/session")
+def read_session(actor: Actor = Depends(current_actor), session: Session = Depends(get_db)):
+    try:
+        return describe_session(session, actor)
+    except ServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.get("/session/oidc/providers")
+def oidc_providers(session: Session = Depends(get_db)):
+    return list_sign_in_providers(session)
 
 
 @router.post("/session")
@@ -229,6 +262,26 @@ def post_tenant(
     return metadata(session, tenant)
 
 
+@router.post("/tenants/{tenant_id}/admins", status_code=201)
+def post_tenant_admin(
+    tenant_id: UUID,
+    body: TenantAdminBody,
+    actor: Actor = Depends(require(PLATFORM_TENANTS_WRITE)),
+    session: Session = Depends(get_db),
+):
+    try:
+        return provision_tenant_admin(
+            session,
+            actor,
+            tenant_id=tenant_id,
+            email=body.email,
+            display_name=body.display_name,
+            password=body.password,
+        )
+    except MembershipServiceError as exc:
+        raise _service_error(exc) from exc
+
+
 @router.post("/tenants/{tenant_id}/suspend")
 def post_suspend(
     tenant_id: UUID,
@@ -293,6 +346,68 @@ def post_purge(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+@router.get("/plans")
+def get_plans(
+    actor: Actor = Depends(require(PLATFORM_TENANTS_READ)),
+    session: Session = Depends(get_db),
+):
+    del actor
+    return [plan_payload(plan) for plan in list_plans(session)]
+
+
+@router.get("/global-policies")
+def get_global_policies(
+    actor: Actor = Depends(require(PLATFORM_POLICIES_WRITE)),
+    session: Session = Depends(get_db),
+):
+    del actor
+    return [global_policy_payload(row) for row in list_global_policies(session)]
+
+
+@router.get("/audit-events")
+def get_platform_audit(
+    actor: Actor = Depends(require(PLATFORM_AUDIT_READ_META)),
+    session: Session = Depends(get_db),
+):
+    del actor
+    return [audit_payload(row) for row in list_audit_events(session)]
+
+
+@router.get("/oidc-providers")
+def get_platform_oidc(
+    actor: Actor = Depends(require(PLATFORM_TENANTS_READ)),
+    session: Session = Depends(get_db),
+):
+    del actor
+    return list_sign_in_providers(session)
+
+
+@router.post("/oidc-providers", status_code=201)
+def post_platform_oidc(
+    body: OidcProviderBody,
+    actor: Actor = Depends(require(PLATFORM_TENANTS_WRITE)),
+    session: Session = Depends(get_db),
+):
+    try:
+        row = create_oidc_provider(
+            session,
+            actor,
+            issuer=body.issuer,
+            client_id=body.client_id,
+            client_secret_locator=body.client_secret_locator,
+            tenant_id=None,
+        )
+    except ServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return {
+        "id": str(row.id),
+        "issuer": row.issuer,
+        "client_id": row.client_id,
+        "tenant_id": None,
+        "stub": row.client_secret_locator.startswith("stub://"),
+    }
+
+
 @router.post("/plans", status_code=201)
 def post_plan(
     body: PlanCreateBody,
@@ -319,6 +434,7 @@ def post_plan(
         "max_agents": plan.max_agents,
         "monthly_tco_ceiling_usd": str(plan.monthly_tco_ceiling_usd),
         "retention_days": plan.retention_days,
+        "features": plan.features or {},
     }
 
 

@@ -23,7 +23,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: govagent-platform:0.4.0
+    image: govagent-platform:0.5.0
     ports:
       - "8070:8070"
     environment:
@@ -32,6 +32,10 @@ services:
       PLATFORM_SESSION_SECRET: local-dev-only-change-me
       PLATFORM_ENVIRONMENT: local
       PLATFORM_LLM_PROVIDER: scripted
+      PLATFORM_UI_DIR: /app/platform/ui/out
+      # Local bootstrap only. Override both before any shared deployment.
+      PLATFORM_BOOTSTRAP_EMAIL: operator@localhost
+      PLATFORM_BOOTSTRAP_PASSWORD: operator-local-only
     depends_on:
       postgres:
         condition: service_healthy

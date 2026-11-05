@@ -1,36 +1,72 @@
 # govagent-platform
 
-This package is the Phase 1 enterprise control plane. It is **not** the `govagent` distribution published on PyPI and it is not imported by `govagent`.
+Private enterprise control plane for tenants, identity, policy, runtime evaluation, and audit. It is not the `govagent` library on PyPI, and this package is not published there.
 
-It stores tenants, identities, policy documents, and an append-only audit log in Postgres. Evaluation still belongs to the `govagent` library. The only library call in this phase is `govagent.policy.Policy(document)`, used to reject a document the library cannot construct. Fiscal ceilings are compared here, in `govagent_platform.services.policy_floor`, because `Policy` does not currently project `fiscal_governance`.
+The console and the API share one origin. The session cookie is `HttpOnly` and `SameSite=Lax` (`Secure` when `PLATFORM_ENVIRONMENT=production`). Nothing in the browser stores a bearer token.
 
-## Local database
+## Quickstart
 
-`docker-compose.yml` starts Postgres 16 on host port **54329**. The `postgres` / `postgres` password is a local default only.
+Docker Compose starts Postgres, applies migrations, creates a local operator if one does not exist, and serves the console.
 
 ```bash
-docker compose up -d
+docker compose up --build
 ```
 
-Apply migrations with a superuser URL. The migration creates `govagent_owner` and `govagent_app` (login, `NOBYPASSRLS`, not superuser). Default local passwords are `govagent_owner_local` and `govagent_app_local`. Override them with `PLATFORM_OWNER_PASSWORD` and `PLATFORM_APP_PASSWORD` before the first migration if you need different ones.
+- Console: http://127.0.0.1:8070/
+- API docs: http://127.0.0.1:8070/docs
+
+Local compose credentials, for a laptop only:
+
+| | |
+| --- | --- |
+| Operator | `operator@localhost` / `operator-local-only` |
+| Database | `postgres` / `postgres` on host port **54329** |
+| App role | `govagent_app` / `govagent_app_local` |
+
+Change `PLATFORM_BOOTSTRAP_PASSWORD` and `PLATFORM_SESSION_SECRET` before any shared deployment. Omit the bootstrap variables when an operator already exists; startup will not create a second one and will not put the password on the process argv.
+
+From the console, create a tenant, provision its first admin, activate a global floor, then sign in as that admin.
+
+## Local development
+
+Terminal one, API:
 
 ```bash
+docker compose up postgres -d
 export PLATFORM_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:54329/govagent_platform
 export PLATFORM_APP_DATABASE_URL=postgresql+psycopg://govagent_app:govagent_app_local@127.0.0.1:54329/govagent_platform
 export PLATFORM_SESSION_SECRET=replace-with-a-long-random-string
 export PLATFORM_ENVIRONMENT=local
+export PLATFORM_LLM_PROVIDER=scripted
+poetry install --with dev
 poetry run alembic -c alembic.ini upgrade head
 poetry run python -m govagent_platform.cli bootstrap-operator --email you@example.com
 poetry run uvicorn govagent_platform.api.main:create_app --factory --host 127.0.0.1 --port 8070
 ```
 
-The CLI reads the password from the terminal. It refuses to run when an operator binding already exists, and it will not accept the password as an argument.
+The bootstrap command reads the password from the terminal. It refuses a second operator and it refuses a password argument.
 
-Missing `PLATFORM_DATABASE_URL`, `PLATFORM_APP_DATABASE_URL`, or `PLATFORM_SESSION_SECRET` stops the API at startup. There is no built-in bearer token.
+Terminal two, console. Next.js proxies `/platform/v1` and `/tenant/v1` to the API, so the cookie stays on port 3000.
+
+```bash
+cd ui
+npm ci
+npm run dev
+```
+
+Open http://127.0.0.1:3000/. To serve a production UI build from the API instead, `NEXT_OUTPUT=export npm run build` and set `PLATFORM_UI_DIR` to `ui/out`.
+
+`PLATFORM_LLM_PROVIDER` defaults to `scripted`. `ollama` uses `OllamaClient` (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`). Constructing an agent loads Presidio (`en_core_web_lg`) and the `govagent[enterprise]` sentence-transformer extra.
+
+## What the console covers
+
+Operators list and create tenants, provision the first `tenant_admin`, assign plans, promote `dedicated_schema` (with confirmation), suspend tenants, author the global floor, purge expired snapshots, and read operator audit events.
+
+Tenant members draft and activate policy, register tools and agents, evaluate tasks, vote on HITL approvals, manage memberships, roles, voter weights, OIDC, and SCIM, and open the CFO overview, compliance dossier, audit log, and sinks.
+
+`dedicated_db` remains `422 dedicated_db_not_available`. Audit events and fiscal ledger rows are append-only for `govagent_app`.
 
 ## Tests
-
-Platform tests are skipped at collection unless `PLATFORM_TEST_DATABASE_URL` is set. Point that URL at `govagent_app`, not at a superuser.
 
 ```bash
 export PLATFORM_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:54329/govagent_platform
@@ -41,27 +77,20 @@ export PLATFORM_LLM_PROVIDER=scripted
 poetry run pytest tests -v --tb=short
 ```
 
-The public library suite lives in [GovAgent](https://github.com/thekakodkar/GovAgent). It is not part of this repository. These tests are not collected unless `PLATFORM_TEST_DATABASE_URL` is set.
+Point `PLATFORM_TEST_DATABASE_URL` at `govagent_app`, not a superuser. The suite is skipped unless that variable is set.
 
-## Evaluate
+## Architecture
 
-`POST /tenant/v1/agents/{agent_id}/evaluate` runs `TenantExecutiveAgent`, a subclass of `ExecutiveAgent`. The loop matches govagent 3.0.3 `execute`. Schema checks call `GlobalRegistry.validate_intent_schema` with a private object that holds only that request's tool map. The process-global registry is not modified.
+Alembic connects as the superuser in `PLATFORM_DATABASE_URL` and creates `govagent_owner` and `govagent_app` (`LOGIN`, `NOBYPASSRLS`, not superuser). The API and tests connect as `govagent_app`. Override `PLATFORM_OWNER_PASSWORD` and `PLATFORM_APP_PASSWORD` before the first migration when the local defaults are not acceptable.
 
-This package is version 0.4.0. It is not published to PyPI. Customers get a container image tagged `govagent-platform:0.4.0` or an install from a private index. The image installs `govagent[enterprise]>=3.0.3,<3.2.0` from PyPI. Do not add a job that uploads this package to `upload.pypi.org`.
+The image installs `govagent[enterprise]>=3.0.3,<3.2.0` from PyPI. This repository does not upload `govagent-platform` to PyPI.
 
-## Repository
+The public library is [GovAgent](https://github.com/thekakodkar/GovAgent).
 
-This repository is the private control plane. Its root is the `govagent_platform` package, with `migrations/`, `Dockerfile`, `docker-compose.yml`, `ui/`, and `tests/`. The public library is [GovAgent](https://github.com/thekakodkar/GovAgent). This package depends on `govagent[enterprise]>=3.0.3,<3.2.0` from PyPI, the same range `Dockerfile` installs. It is not published to PyPI.
+## Security notes
 
-`PLATFORM_LLM_PROVIDER` defaults to `scripted`. Set it to `ollama` to use `OllamaClient` (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`). Constructing an agent loads Presidio, which expects the `en_core_web_lg` spaCy model, and SentenceTransformers from the `govagent[enterprise]` extra.
-
-Votes are `POST /tenant/v1/approvals/{id}/votes` with `{"decision": "APPROVED"}` or `REJECTED`. The caller's HITL role is assigned with `PUT /tenant/v1/hitl-assignments/{identity_id}` and must be one of the roles in `HITLManager.voter_weights`.
-
-## Notes versus the Phase 1 plan
-
-- Alembic connects as the database superuser in `PLATFORM_DATABASE_URL`. `govagent_owner` and `govagent_app` are created by the first migration, so they cannot be the migrator. The API and the tests connect as `govagent_app` (`NOBYPASSRLS`, not a superuser, not the table owner). The sample URL that used `govagent_owner` would still pass forced RLS, and it would also be able to update `audit_events` because the owner has every privilege.
-- Local passwords `govagent_owner_local` and `govagent_app_local` exist so TCP login works. They are development defaults. Set `PLATFORM_OWNER_PASSWORD` and `PLATFORM_APP_PASSWORD` before the first migration to choose different ones.
-- `plans` and `global_policies` are granted `UPDATE` as well as `INSERT`. Activation retires the previous row instead of editing its document.
-- Login sets `app.actor_scope=authenticate` only long enough to read memberships and tenant status. That scope is not a cookie value and its policies do not allow writes.
-- Platform sessions can read `audit_events` whose `tenant_id` is null, which is how operator actions are recorded. Reading another tenant's payload tables still requires `app.platform_break_glass=on`.
-- `tenants`, `plans`, and `global_policies` have row-level security forced on, so the catalog policies apply to the table owner as well.
+- Login sets `app.actor_scope=authenticate` only long enough to read memberships. That scope is not a cookie value and its policies do not allow writes.
+- Platform sessions can read `audit_events` whose `tenant_id` is null. Reading another tenant's payload tables still requires `app.platform_break_glass=on`.
+- `tenants`, `plans`, and `global_policies` have row-level security forced on.
+- OIDC client secrets are stored only as `stub://`, `secret://`, or `vault://` locators.
+- Votes are `POST /tenant/v1/approvals/{id}/votes` with `{"decision": "APPROVED"}` or `REJECTED`. The caller's HITL role must be one of `HITLManager.voter_weights`.

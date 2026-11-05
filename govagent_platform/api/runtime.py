@@ -18,12 +18,18 @@ from govagent_platform.authz.permissions import (
     TENANT_TOOLS_WRITE,
 )
 from govagent_platform.security.context import Actor
-from govagent_platform.security.dependencies import get_db, require
+from govagent_platform.security.dependencies import get_db, require, require_any
 from govagent_platform.services.agents import agent_payload, create_agent, list_agents
-from govagent_platform.services.approvals import approval_payload, assign_hitl_role, cast_vote
+from govagent_platform.services.approvals import (
+    approval_payload,
+    assign_hitl_role,
+    cast_vote,
+    list_approvals,
+    list_hitl_assignments,
+)
 from govagent_platform.services.errors import ServiceError
 from govagent_platform.services.evidence_export import compliance_dossier, financial_overview
-from govagent_platform.services.runtime import evaluate_agent, execution_payload
+from govagent_platform.services.runtime import evaluate_agent, execution_payload, list_executions
 from govagent_platform.services.sinks import create_sink, list_sinks, sink_payload
 from govagent_platform.services.tools import create_tool, list_tools, tool_payload
 from govagent_platform.telemetry import annotate, platform_span
@@ -149,6 +155,17 @@ async def post_evaluate(
         raise _http(exc) from exc
 
 
+@router.get("/approvals")
+def get_approvals(
+    actor: Actor = Depends(require_any(TENANT_HITL_VOTE, TENANT_RUNTIME_EVALUATE, TENANT_AUDIT_READ)),
+    session: Session = Depends(get_db),
+):
+    try:
+        return list_approvals(session, actor)
+    except ServiceError as exc:
+        raise _http(exc) from exc
+
+
 @router.get("/approvals/{request_id}")
 def get_approval(
     request_id: UUID,
@@ -180,6 +197,17 @@ async def post_vote(
     except ServiceError as exc:
         raise _http(exc) from exc
     return approval_payload(session, actor, request.id)
+
+
+@router.get("/hitl-assignments")
+def get_assignments(
+    actor: Actor = Depends(require_any(TENANT_HITL_CONFIGURE, TENANT_HITL_VOTE)),
+    session: Session = Depends(get_db),
+):
+    try:
+        return list_hitl_assignments(session, actor)
+    except ServiceError as exc:
+        raise _http(exc) from exc
 
 
 @router.put("/hitl-assignments/{identity_id}")
@@ -241,6 +269,17 @@ def get_sinks(
     except ServiceError as exc:
         raise _http(exc) from exc
     return [sink_payload(row) for row in rows]
+
+
+@router.get("/executions")
+def get_executions(
+    actor: Actor = Depends(require(TENANT_AUDIT_READ)),
+    session: Session = Depends(get_db),
+):
+    try:
+        return list_executions(session, actor)
+    except ServiceError as exc:
+        raise _http(exc) from exc
 
 
 @router.get("/executions/{trace_id}")

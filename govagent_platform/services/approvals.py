@@ -132,6 +132,41 @@ async def cast_vote(session: Session, actor: Actor, request_id: UUID, decision: 
     return request
 
 
+def list_approvals(session: Session, actor: Actor) -> list[dict]:
+    if actor.tenant_id is None:
+        raise ServiceError(403, "Tenant scope is required")
+    rows = list(
+        session.scalars(
+            select(ApprovalRequest)
+            .where(ApprovalRequest.tenant_id == actor.tenant_id)
+            .order_by(ApprovalRequest.created_at.desc())
+            .limit(200)
+        ).all()
+    )
+    return [approval_payload(session, actor, row.id) for row in rows]
+
+
+def list_hitl_assignments(session: Session, actor: Actor) -> dict:
+    if actor.tenant_id is None:
+        raise ServiceError(403, "Tenant scope is required")
+    rows = list(
+        session.scalars(
+            select(TenantHitlAssignment).where(TenantHitlAssignment.tenant_id == actor.tenant_id)
+        ).all()
+    )
+    return {
+        "weights": _weights(),
+        "assignments": [
+            {
+                "identity_id": str(row.identity_id),
+                "hitl_role": row.hitl_role,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ],
+    }
+
+
 def approval_payload(session: Session, actor: Actor, request_id: UUID) -> dict:
     if actor.tenant_id is None:
         raise ServiceError(403, "Tenant scope is required")
@@ -147,9 +182,14 @@ def approval_payload(session: Session, actor: Actor, request_id: UUID) -> dict:
     )
     return {
         "id": str(request.id),
+        "agent_id": str(request.agent_id),
+        "trace_id": request.trace_id,
         "status": request.status,
         "risk_tier": request.risk_tier,
         "required_score": float(request.required_score),
+        "context": request.context or {},
+        "created_at": request.created_at.isoformat() if request.created_at else None,
+        "resolved_at": request.resolved_at.isoformat() if request.resolved_at else None,
         "signatures": [
             {
                 "identity_id": str(item.identity_id),

@@ -1,12 +1,14 @@
+import "./globals.css";
+
 export const metadata = {
-  title: "GovAgent platform",
-  description: "Policy and evaluate console",
+  title: "govagent-platform",
+  description: "Enterprise governance console for tenants, policy, and audit.",
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body style={{ fontFamily: "sans-serif", margin: "2rem", maxWidth: "52rem" }}>{children}</body>
+      <body>{children}</body>
     </html>
   );
 }

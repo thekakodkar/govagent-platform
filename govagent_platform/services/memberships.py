@@ -8,7 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from govagent_platform.domain.models import Identity, MembershipRole, Role, RolePermission, TenantMembership
+from govagent_platform.domain.models import (
+    Identity,
+    MembershipRole,
+    Role,
+    RolePermission,
+    Tenant,
+    TenantHitlAssignment,
+    TenantMembership,
+)
 from govagent_platform.security.context import Actor
 from govagent_platform.security.passwords import hash_password
 from govagent_platform.services.audit import write_audit
@@ -144,3 +152,168 @@ def grant_role(
         "role_code": role.code,
         "permissions": permissions,
     }
+
+
+def provision_tenant_admin(
+    session: Session,
+    actor: Actor,
+    *,
+    tenant_id: UUID,
+    email: str,
+    display_name: str,
+    password: str,
+) -> dict:
+    """Create the first tenant_admin while the caller stays in platform scope.
+
+    Membership inserts are allowed for ``app.actor_scope=platform``. The app
+    role still cannot bypass row-level security on tenant payload tables.
+    """
+
+    if actor.scope != "platform":
+        raise MembershipServiceError(403, "Platform scope is required")
+    tenant = session.get(Tenant, tenant_id)
+    if tenant is None:
+        raise MembershipServiceError(404, "Tenant not found")
+    if tenant.status != "active":
+        raise MembershipServiceError(409, "Tenant is not active")
+    already = session.scalar(
+        select(MembershipRole.identity_id)
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(
+            MembershipRole.tenant_id == tenant.id,
+            Role.scope == "tenant",
+            Role.code == "tenant_admin",
+        )
+        .limit(1)
+    )
+    if already is not None:
+        raise MembershipServiceError(409, "This tenant already has a tenant admin")
+    normalized = email.strip().lower()
+    if "@" not in normalized or not display_name.strip():
+        raise MembershipServiceError(422, "Email and display name are required")
+    try:
+        password_hash = hash_password(password)
+    except ValueError as exc:
+        raise MembershipServiceError(422, str(exc)) from exc
+    identity = session.scalar(select(Identity).where(Identity.email == normalized))
+    if identity is None:
+        identity = Identity(
+            email=normalized,
+            display_name=display_name.strip(),
+            password_hash=password_hash,
+            status="active",
+        )
+        try:
+            with session.begin_nested():
+                session.add(identity)
+                session.flush()
+        except IntegrityError as exc:
+            raise MembershipServiceError(409, "Email is already registered") from exc
+    elif identity.status != "active":
+        raise MembershipServiceError(409, "Identity is disabled")
+    elif identity.password_hash is None:
+        identity.password_hash = password_hash
+        identity.display_name = display_name.strip()
+        session.flush()
+    role = session.scalar(
+        select(Role).where(
+            Role.scope == "tenant",
+            Role.code == "tenant_admin",
+            Role.tenant_id.is_(None),
+        )
+    )
+    if role is None:
+        raise MembershipServiceError(409, "Tenant admin role is not seeded")
+    membership = session.get(TenantMembership, (tenant.id, identity.id))
+    if membership is None:
+        membership = TenantMembership(tenant_id=tenant.id, identity_id=identity.id, status="active")
+        session.add(membership)
+    else:
+        membership.status = "active"
+    session.flush()
+    session.add(
+        MembershipRole(tenant_id=tenant.id, identity_id=identity.id, role_id=role.id)
+    )
+    session.flush()
+    write_audit(
+        session,
+        actor=actor,
+        action="tenant.admin_provision",
+        target_type="tenant",
+        target_id=str(tenant.id),
+        after={"email": identity.email, "role_code": "tenant_admin"},
+        tenant_id=None,
+    )
+    return {
+        "tenant_id": str(tenant.id),
+        "identity_id": str(identity.id),
+        "email": identity.email,
+        "display_name": identity.display_name,
+        "role_code": "tenant_admin",
+    }
+
+
+def list_members(session: Session, actor: Actor) -> list[dict]:
+    if actor.tenant_id is None:
+        raise MembershipServiceError(403, "Tenant scope is required")
+    rows = session.execute(
+        select(Identity, TenantMembership)
+        .join(TenantMembership, TenantMembership.identity_id == Identity.id)
+        .where(TenantMembership.tenant_id == actor.tenant_id)
+        .order_by(Identity.email)
+    ).all()
+    role_rows = session.execute(
+        select(MembershipRole.identity_id, Role.code)
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(MembershipRole.tenant_id == actor.tenant_id)
+    ).all()
+    roles_by_identity: dict[UUID, list[str]] = {}
+    for identity_id, code in role_rows:
+        roles_by_identity.setdefault(identity_id, []).append(code)
+    hitl_rows = session.scalars(
+        select(TenantHitlAssignment).where(TenantHitlAssignment.tenant_id == actor.tenant_id)
+    ).all()
+    hitl_by_identity = {row.identity_id: row.hitl_role for row in hitl_rows}
+    members = []
+    for identity, membership in rows:
+        members.append(
+            {
+                "identity_id": str(identity.id),
+                "email": identity.email,
+                "display_name": identity.display_name,
+                "status": membership.status,
+                "roles": sorted(roles_by_identity.get(identity.id, [])),
+                "hitl_role": hitl_by_identity.get(identity.id),
+            }
+        )
+    return members
+
+
+def list_assignable_roles(session: Session, actor: Actor) -> list[dict]:
+    if actor.tenant_id is None:
+        raise MembershipServiceError(403, "Tenant scope is required")
+    roles = session.scalars(
+        select(Role)
+        .where(
+            Role.scope == "tenant",
+            (Role.tenant_id.is_(None)) | (Role.tenant_id == actor.tenant_id),
+        )
+        .order_by(Role.code)
+    ).all()
+    payload = []
+    for role in roles:
+        permissions = list(
+            session.scalars(
+                select(RolePermission.permission).where(RolePermission.role_id == role.id)
+            ).all()
+        )
+        payload.append(
+            {
+                "id": str(role.id),
+                "code": role.code,
+                "display_name": role.display_name or role.code,
+                "is_system": role.is_system,
+                "permissions": sorted(permissions),
+            }
+        )
+    return payload

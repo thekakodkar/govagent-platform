@@ -1,5 +1,13 @@
-# Release image. Installs govagent from PyPI. It does not copy src/govagent.
-# Resolves 3.1.0 once that release is on PyPI, and still accepts 3.0.3 before then.
+# Release image. Installs govagent from PyPI and serves the built console
+# from the same origin as the API. It does not copy src/govagent.
+FROM node:20-bookworm-slim AS ui
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+ENV NEXT_OUTPUT=export
+RUN npm run build
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -21,10 +29,14 @@ COPY pyproject.toml README.md CHANGELOG.md /app/platform/
 COPY govagent_platform /app/platform/govagent_platform
 COPY migrations /app/platform/migrations
 COPY alembic.ini /app/platform/alembic.ini
+COPY scripts/entrypoint.sh /entrypoint.sh
+COPY --from=ui /ui/out /app/platform/ui/out
 
 WORKDIR /app/platform
-RUN pip install --no-cache-dir --no-deps .
+RUN pip install --no-cache-dir --no-deps . \
+    && chmod +x /entrypoint.sh
 
 ENV PLATFORM_LLM_PROVIDER=scripted
+ENV PLATFORM_UI_DIR=/app/platform/ui/out
 EXPOSE 8070
-CMD ["uvicorn", "govagent_platform.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8070"]
+ENTRYPOINT ["/entrypoint.sh"]

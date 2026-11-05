@@ -183,6 +183,21 @@ def activate_tenant_policy(session: Session, actor: Actor, policy_id: UUID) -> T
     return policy
 
 
+def list_global_policies(session: Session) -> list[GlobalPolicy]:
+    return list(session.scalars(select(GlobalPolicy).order_by(GlobalPolicy.version.desc())).all())
+
+
+def global_policy_payload(policy: GlobalPolicy) -> dict[str, Any]:
+    return {
+        "id": str(policy.id),
+        "version": policy.version,
+        "status": policy.status,
+        "checksum": policy.checksum,
+        "document": policy.document,
+        "activated_at": policy.activated_at.isoformat() if policy.activated_at else None,
+    }
+
+
 def list_tenant_policies(session: Session, actor: Actor) -> list[TenantPolicy]:
     if actor.tenant_id is None:
         raise PolicyServiceError(403, "Tenant scope is required")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 
 from sqlalchemy import create_engine, select
@@ -77,12 +78,46 @@ def bootstrap_operator(email: str, password: str, session: Session | None = None
         engine.dispose()
 
 
+def bootstrap_from_env() -> int:
+    """Create the first operator from the environment. Idempotent when one exists.
+
+    The password is never accepted on argv. Both variables must be set together.
+    """
+
+    email = os.environ.get("PLATFORM_BOOTSTRAP_EMAIL", "").strip()
+    password = os.environ.get("PLATFORM_BOOTSTRAP_PASSWORD", "").strip()
+    if not email and not password:
+        return 0
+    if not email or not password:
+        print(
+            "Set both PLATFORM_BOOTSTRAP_EMAIL and PLATFORM_BOOTSTRAP_PASSWORD.",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        bootstrap_operator(email, password)
+    except BootstrapError as exc:
+        if "already exists" in str(exc):
+            print("Operator already exists.")
+            return 0
+        print(str(exc), file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"Operator created: {email.strip().lower()}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="govagent_platform.cli")
     sub = parser.add_subparsers(dest="command", required=True)
     boot = sub.add_parser("bootstrap-operator")
     boot.add_argument("--email", required=True)
+    sub.add_parser("bootstrap-from-env")
     args = parser.parse_args(argv)
+    if args.command == "bootstrap-from-env":
+        return bootstrap_from_env()
     if args.command != "bootstrap-operator":
         return 2
     if not sys.stdin.isatty():
@@ -94,11 +129,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Passwords do not match.", file=sys.stderr)
         return 2
     try:
-        identity = bootstrap_operator(args.email, password)
+        bootstrap_operator(args.email, password)
     except (BootstrapError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"Operator created: {identity.email}")
+    print(f"Operator created: {args.email.strip().lower()}")
     return 0
 
 
