@@ -117,6 +117,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Free runner disk (the torch image plus scanner DB can fill the default disk)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - name: Build image
@@ -152,6 +156,11 @@ jobs:
         run: |
           uid="$(docker run --rm --entrypoint id govagent-platform:0.7.0 -u)"
           test "$uid" = "10001"
+      - name: Free disk before scan
+        run: |
+          docker compose down -v
+          docker builder prune -af
+          df -h /
       - name: Trivy image scan (fails on fixable HIGH/CRITICAL)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
