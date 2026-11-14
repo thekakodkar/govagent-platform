@@ -4,7 +4,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 name = "govagent-platform"
-version = "0.6.0"
+version = "0.7.0"
 description = "Enterprise control plane for tenants, identity, and audit. Not the govagent library published on PyPI."
 authors = ["Niraj Kakodkar <niraj.kakodkar@gmail.com>"]
 readme = "README.md"
@@ -25,6 +25,10 @@ psycopg = { version = ">=3.1.0", extras = ["binary"] }
 pydantic = ">=2.0.0"
 bcrypt = ">=4.0.0"
 prometheus-client = ">=0.20.0"
+# Used directly: Stripe and license check-in calls, policy pack files, license signatures.
+httpx = ">=0.25.0"
+pyyaml = ">=6.0"
+cryptography = ">=43.0.0"
 opentelemetry-api = ">=1.15.0"
 opentelemetry-sdk = ">=1.15.0"
 opentelemetry-exporter-otlp-proto-http = ">=1.15.0"
@@ -43,7 +47,6 @@ clouds = ["openai", "anthropic"]
 pytest = ">=7.0.0"
 pytest-asyncio = ">=0.23.0"
 pytest-cov = ">=5.0.0"
-httpx = ">=0.25.0"
 ruff = ">=0.8.0"
 mypy = ">=1.10.0"
 types-PyYAML = "*"

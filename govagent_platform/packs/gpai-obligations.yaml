@@ -1,0 +1,14 @@
+id: gpai-obligations
+version: 1
+title: General-purpose AI model obligations (EU AI Act Chapter V)
+tier: business
+articles: ["Art. 53", "Art. 55"]
+summary: >
+  Keeps an inventory of which general-purpose AI models your agents actually used, with run counts and token
+  totals, as evidence for your downstream-provider documentation.
+controls: [EU-AI-ACT-GPAI]
+rules: {}
+evidence: [trace_count, models_used]
+residual_gaps:
+  - The obligations in Articles 53 and 55 fall on the model provider (technical documentation, copyright policy, training-data summary, systemic-risk evaluation). The platform only inventories use.
+  - Check each provider's published documentation and your contract; the platform cannot verify provider claims.

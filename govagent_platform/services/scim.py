@@ -18,6 +18,7 @@ from govagent_platform.domain.models import Identity, MembershipRole, Role, Tena
 from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.licensing import assert_seat_available
 
 _USERNAME = re.compile(r'^userName eq "([^"]+)"$')
 
@@ -72,6 +73,7 @@ def create_user(session: Session, actor: Actor, body: dict) -> dict:
     existing = session.get(TenantMembership, (actor.tenant_id, identity.id))
     if existing is not None and existing.status == "active":
         raise ServiceError(409, "User is already a member of this tenant")
+    assert_seat_available(session, _tenant_id(actor))
     if existing is None:
         existing = TenantMembership(tenant_id=actor.tenant_id, identity_id=identity.id, status="active")
         session.add(existing)
@@ -107,6 +109,8 @@ def replace_user(session: Session, actor: Actor, user_id: UUID, body: dict) -> d
         raise ServiceError(404, "User not found")
     if "displayName" in body and str(body["displayName"]).strip():
         identity.display_name = str(body["displayName"]).strip()
+    if body.get("active") and membership.status != "active":
+        assert_seat_available(session, _tenant_id(actor))
     if "active" in body:
         membership.status = "active" if body["active"] else "revoked"
     session.flush()
@@ -263,6 +267,12 @@ def delete_group(session: Session, actor: Actor, group_id: UUID) -> None:
         after={"code": role.code},
         tenant_id=actor.tenant_id,
     )
+
+
+def _tenant_id(actor: Actor) -> UUID:
+    _require_tenant(actor)
+    assert actor.tenant_id is not None
+    return actor.tenant_id
 
 
 def _require_tenant(actor: Actor) -> None:

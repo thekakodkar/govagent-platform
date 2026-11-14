@@ -1,0 +1,17 @@
+id: high-risk-controls
+version: 1
+title: High-risk system controls (EU AI Act Articles 9, 12 and 14)
+tier: business
+articles: ["Art. 9", "Art. 12", "Art. 14"]
+summary: >
+  Risk management (guards on every run), record-keeping (a trace per run in the audit store) and human
+  oversight (medium and high risk tools need an approval vote before they run). Evidence is collected from
+  the runs you make.
+controls: [EU-AI-ACT-ART-9, EU-AI-ACT-ART-12, EU-AI-ACT-ART-14]
+rules:
+  approval_levels: [medium, high]
+evidence: [trace_count, blocked_by_pack, approvals, redactions]
+residual_gaps:
+  - Articles 10, 11, 13 and 15 (data governance, technical documentation, instructions for use, accuracy and robustness) need your own documentation and testing.
+  - A risk management system (Art. 9) is a documented process; the platform supplies run-time guards and evidence for it, not the process.
+  - Oversight is only as good as your approval procedure and the people assigned a voting role.

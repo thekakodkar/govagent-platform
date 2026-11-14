@@ -18,6 +18,8 @@ from govagent_platform.authz.permissions import (
     TENANT_SINKS_WRITE,
     TENANT_TOOLS_WRITE,
 )
+from govagent_platform.licensing.gates import require_feature
+from govagent_platform.licensing.tiers import FEATURE_AUDIT_EXPORT
 from govagent_platform.observability import EVALUATIONS
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import get_db, require, require_any
@@ -254,7 +256,7 @@ def put_assignment(
     return {"identity_id": str(row.identity_id), "hitl_role": row.hitl_role}
 
 
-@router.get("/compliance/export")
+@router.get("/compliance/export", dependencies=[Depends(require_feature(FEATURE_AUDIT_EXPORT))])
 def get_compliance_export(
     actor: Actor = Depends(require(TENANT_AUDIT_READ)),
     session: Session = Depends(get_db),

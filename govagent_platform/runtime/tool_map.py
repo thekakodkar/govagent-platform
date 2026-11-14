@@ -13,6 +13,7 @@ class Authorization:
     ok: bool
     reason: str | None = None
     high_risk: bool = False
+    risk_level: str = "low"
 
 
 def load_tool_map(rows: list[Any]) -> dict[str, Any]:
@@ -48,4 +49,4 @@ def authorize(tools: dict[str, Any], name: str, params: dict[str, Any] | None) -
             return Authorization(ok=False, reason="harbor_blocked")
 
     high_risk = bool(row.requires_approval) or str(row.risk_level).lower() == "high"
-    return Authorization(ok=True, high_risk=high_risk)
+    return Authorization(ok=True, high_risk=high_risk, risk_level=str(row.risk_level or "low").lower())

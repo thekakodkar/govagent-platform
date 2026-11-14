@@ -1,0 +1,16 @@
+id: gdpr-overlay
+version: 1
+title: GDPR overlay
+tier: business
+articles: ["GDPR Art. 5", "GDPR Art. 25", "GDPR Art. 30"]
+summary: >
+  Widens PII redaction to more personal-data types before text reaches a model, and counts redaction events
+  as evidence of data minimisation by design.
+controls: [GDPR-OVERLAY]
+rules:
+  privacy_entities: [PERSON, EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, IBAN_CODE, IP_ADDRESS, LOCATION, MEDICAL_LICENSE, US_SSN, UK_NHS, NRP]
+evidence: [trace_count, redactions]
+residual_gaps:
+  - Redaction is automatic pattern and model based and can miss personal data; it is minimisation, not anonymisation.
+  - Lawful basis, records of processing, data subject requests and transfers remain your obligations.
+  - Retention periods are set by the plan; deleting data on request is a separate process.

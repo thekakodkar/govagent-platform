@@ -129,6 +129,45 @@ def healthcheck(url: str) -> int:
         return 1
 
 
+def license_keygen(private_out: str) -> int:
+    """Create an Ed25519 license key pair. The private key goes to a 0600 file, never to the terminal."""
+
+    from pathlib import Path
+
+    from govagent_platform.licensing import jws
+
+    target = Path(private_out)
+    if target.exists():
+        print(f"{target} already exists; refusing to overwrite a signing key.", file=sys.stderr)
+        return 1
+    private, public = jws.generate_keypair()
+    descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(private)
+    print(f"Private key written to {target} (mode 600). Keep it in the cloud registry only.")
+    print("Public key (commit it to govagent_platform/licensing/public_keys.json or set PLATFORM_LICENSE_PUBLIC_KEYS):")
+    print(public)
+    return 0
+
+
+def license_checkin() -> int:
+    """One check-in with the registry now. Useful to test connectivity from a self-hosted install."""
+
+    from govagent_platform.db import get_session_factory
+    from govagent_platform.services.licensing import run_checkin
+
+    settings = get_settings(require_secret=False)
+    if settings.deployment != "self_hosted":
+        print("Not a self-hosted install (PLATFORM_DEPLOYMENT).", file=sys.stderr)
+        return 2
+    with get_session_factory()() as session:
+        begin_platform(session)
+        outcome = run_checkin(session)
+        session.commit()
+    print(f"check-in: {outcome}")
+    return 0 if outcome in {"ok", "skipped"} else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="govagent_platform.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -137,7 +176,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bootstrap-from-env")
     check = sub.add_parser("healthcheck", help="Exit 0 when the local API answers /healthz (Docker HEALTHCHECK).")
     check.add_argument("--url", default="http://127.0.0.1:8070/healthz")
+    keygen = sub.add_parser("license-keygen", help="Create the Ed25519 key pair that signs licenses.")
+    keygen.add_argument("--private-out", required=True, help="File to create (mode 600) for the private key.")
+    sub.add_parser("license-checkin", help="Self-hosted: run one license check-in now.")
     args = parser.parse_args(argv)
+    if args.command == "license-keygen":
+        return license_keygen(args.private_out)
+    if args.command == "license-checkin":
+        return license_checkin()
     if args.command == "bootstrap-from-env":
         return bootstrap_from_env()
     if args.command == "healthcheck":

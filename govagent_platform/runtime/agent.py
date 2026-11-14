@@ -35,6 +35,7 @@ from govagent.telemetry import TelemetryManager
 from pydantic import ValidationError
 
 from govagent_platform.config import DEFAULT_DATA_DIR
+from govagent_platform.packs import PackRules
 from govagent_platform.runtime.hitl_adapter import ReplayVoteAdapter
 from govagent_platform.runtime.ledger import assert_spend_allowed
 from govagent_platform.runtime.tool_map import authorize
@@ -102,10 +103,12 @@ class TenantExecutiveAgent(ExecutiveAgent):
         monthly_ceiling: float | None = None,
         telemetry: TelemetryManager | None = None,
         hitl_manager: HITLManager | None = None,
+        pack_rules: PackRules | None = None,
     ):
         hitl = hitl_manager or HITLManager(adapter=ReplayVoteAdapter([]))
         super().__init__(persona, policy, router, telemetry or build_telemetry(), hitl)
         self.tool_map = tool_map
+        self.pack_rules = pack_rules or PackRules()
         self.exporter = exporter
         self.all_time = all_time
         self.today = today
@@ -118,6 +121,8 @@ class TenantExecutiveAgent(ExecutiveAgent):
         self._step_tokens = 0
         self._step_cost: float | None = None
         self.telemetry.add_exporter(exporter)
+        exporter.pack_ids = list(self.pack_rules.pack_ids)
+        exporter.ai_disclosure = bool(self.pack_rules.disclosure)
 
     async def perform_action(self, action: str, params: dict) -> str:
         """Authorise only. Tenant tools run in the caller's environment."""
@@ -140,6 +145,7 @@ class TenantExecutiveAgent(ExecutiveAgent):
                 f"UNAUTHORIZED TOOL: '{action}' is not on the policy allow-list {allowed}."
             )
         thought = (intent or {}).get("thought") or ""
+        self._check_packs(thought)
         self.guard.check_semantic_alignment(thought)
         self.telemetry.record_guard("semantic")
         amount = _amount(params)
@@ -162,7 +168,11 @@ class TenantExecutiveAgent(ExecutiveAgent):
                     "MONTHLY TCO REJECT: Projected month spend "
                     f"${projected_month:.2f} exceeds the plan ceiling of ${self.monthly_ceiling:.2f}."
                 )
-        if decision.high_risk or self.policy.is_high_risk(action):
+        if (
+            decision.high_risk
+            or self.policy.is_high_risk(action)
+            or self.pack_rules.needs_approval(decision.risk_level)
+        ):
             required_score, risk_tier = await _probe_tier(self.persona, amount)
             session = self.telemetry.current_session
             assert session is not None
@@ -179,16 +189,26 @@ class TenantExecutiveAgent(ExecutiveAgent):
             raise ApprovalRequired("approval_required")
         return True
 
+    def _check_packs(self, text: str) -> None:
+        hit = self.pack_rules.check_text(text)
+        if hit is not None:
+            pack_id, category = hit
+            raise GovernanceViolation(f"PACK:{pack_id}: {category}")
+
     async def aexecute(self, task: str) -> RunResult:  # type: ignore[override]
         """The library loop with tenant-scoped schema validation."""
 
         token = set_current_agent(self)
         sanitized_task = self.guard.privacy.redact_task(task)
+        self.exporter.pii_detected = bool(getattr(self.guard.privacy, "last_execution_had_pii", False))
         self.telemetry.start_trace(self.persona, sanitized_task)
         self.telemetry.record_guard("privacy")
         current_step, total_tokens = 0, 0
         model = "None Assigned"
         try:
+            if self.pack_rules.pack_ids:
+                self._check_packs(task)
+                self.telemetry.record_guard("packs")
             self.guard.check_semantic_alignment(sanitized_task)
             self.telemetry.record_guard("semantic")
             while current_step < MAX_STEPS:

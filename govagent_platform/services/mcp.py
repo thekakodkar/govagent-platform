@@ -31,6 +31,7 @@ from govagent_platform.runtime.tool_map import authorize, load_tool_map
 from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.packs import rules_for_tenant
 from govagent_platform.services.quotas import month_spend_usd, plan_for_tenant
 
 logger = logging.getLogger("govagent_platform.mcp")
@@ -53,8 +54,9 @@ async def authorize_mcp_call(
     policy_row = session.get(TenantPolicy, agent_row.policy_id)
     if policy_row is None or policy_row.status != "active":
         raise ServiceError(409, "Agent policy is not active")
+    pack_rules = rules_for_tenant(session)
     try:
-        policy = hydrate_policy(policy_row.document)
+        policy = hydrate_policy(pack_rules.document_overlay(policy_row.document))
     except PolicyDocumentRejected as exc:
         raise ServiceError(422, exc.message) from exc
     except PermissionError as exc:
@@ -75,6 +77,8 @@ async def authorize_mcp_call(
         )
 
     exporter = TenantDatabaseExporter(session, actor.tenant_id, agent_row.id)
+    exporter.pack_ids = list(pack_rules.pack_ids)
+    exporter.ai_disclosure = bool(pack_rules.disclosure)
     telemetry = build_telemetry()
     telemetry.add_exporter(exporter)
     gateway = GovernedMCPGateway(
@@ -84,15 +88,25 @@ async def authorize_mcp_call(
     )
     redacted: dict = {}
     had_pii = False
+    pack_hit: tuple[str, str] | None = None
     for key, value in arguments.items():
         if isinstance(value, str):
             redacted[key] = gateway.privacy.redact_task(value)
             had_pii = had_pii or bool(gateway.privacy.last_execution_had_pii)
+            hit = pack_rules.check_text(value)
+            if hit is not None and pack_hit is None:
+                pack_hit = hit
         else:
             redacted[key] = value
+    exporter.pii_detected = had_pii
     trace_id = telemetry.start_trace(f"mcp:{agent_row.persona}", f"mcp_call:{tool_name}")
+    if pack_hit is not None:
+        return await _blocked(
+            session, actor, agent_row, telemetry, exporter, trace_id, tool_name, redacted,
+            f"PACK:{pack_hit[0]}: {pack_hit[1]}",
+        )
 
-    if decision.high_risk or policy.is_high_risk(tool_name):
+    if decision.high_risk or policy.is_high_risk(tool_name) or pack_rules.needs_approval(decision.risk_level):
         allowed = policy.allowed_tools
         if allowed and tool_name not in allowed:
             return await _blocked(

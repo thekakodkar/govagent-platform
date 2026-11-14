@@ -20,6 +20,8 @@ from govagent_platform.domain.models import (
 from govagent_platform.security.context import Actor
 from govagent_platform.security.passwords import hash_password
 from govagent_platform.services.audit import write_audit
+from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.licensing import assert_seat_available
 
 
 class MembershipServiceError(Exception):
@@ -70,6 +72,13 @@ def create_identity(
     return identity
 
 
+def _seat(session: Session, tenant_id: UUID) -> None:
+    try:
+        assert_seat_available(session, tenant_id)
+    except ServiceError as exc:
+        raise MembershipServiceError(exc.status_code, exc.detail) from exc
+
+
 def create_membership(
     session: Session,
     actor: Actor,
@@ -81,6 +90,7 @@ def create_membership(
     identity = session.get(Identity, identity_id)
     if identity is None:
         raise MembershipServiceError(404, "Identity not found")
+    _seat(session, actor.tenant_id)
     membership = TenantMembership(
         tenant_id=actor.tenant_id,
         identity_id=identity.id,
@@ -179,15 +189,24 @@ def provision_tenant_admin(
     already = session.scalar(
         select(MembershipRole.identity_id)
         .join(Role, Role.id == MembershipRole.role_id)
+        .join(
+            TenantMembership,
+            (TenantMembership.tenant_id == MembershipRole.tenant_id)
+            & (TenantMembership.identity_id == MembershipRole.identity_id),
+        )
+        .join(Identity, Identity.id == MembershipRole.identity_id)
         .where(
             MembershipRole.tenant_id == tenant.id,
             Role.scope == "tenant",
             Role.code == "tenant_admin",
+            # A locked-out organisation can be recovered: only an admin who can still sign in blocks this.
+            TenantMembership.status == "active",
+            Identity.status == "active",
         )
         .limit(1)
     )
     if already is not None:
-        raise MembershipServiceError(409, "This tenant already has a tenant admin")
+        raise MembershipServiceError(409, "This tenant already has an active tenant admin")
     normalized = email.strip().lower()
     if "@" not in normalized or not display_name.strip():
         raise MembershipServiceError(422, "Email and display name are required")
@@ -225,6 +244,8 @@ def provision_tenant_admin(
     if role is None:
         raise MembershipServiceError(409, "Tenant admin role is not seeded")
     membership = session.get(TenantMembership, (tenant.id, identity.id))
+    if membership is None or membership.status != "active":
+        _seat(session, tenant.id)
     if membership is None:
         membership = TenantMembership(tenant_id=tenant.id, identity_id=identity.id, status="active")
         session.add(membership)

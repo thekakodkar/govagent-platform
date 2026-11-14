@@ -8,6 +8,8 @@ section is filled from the tenant's approval requests and signatures.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -31,6 +33,7 @@ from govagent_platform.domain.models import (
 )
 from govagent_platform.security.context import Actor
 from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.packs import pack_evidence
 
 
 class _SnapshotView:
@@ -138,7 +141,14 @@ def compliance_dossier(session: Session, actor: Actor) -> dict:
         control_mapping_disclaimer=str(mapping.get("disclaimer") or DISCLAIMER),
     )
     dossier.seal()
-    return dossier.model_dump()
+    export = dossier.model_dump()
+    # Policy packs: evidence from rows that already exist, covered by a second digest that spans
+    # the whole export. The library's own ``dossier_sha256`` keeps sealing its sections.
+    export["policy_packs"] = pack_evidence(session, actor)
+    export["export_sha256"] = hashlib.sha256(
+        json.dumps(export, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+    return export
 
 
 def financial_overview(session: Session, actor: Actor) -> dict:

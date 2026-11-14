@@ -63,3 +63,31 @@ def list_audit_events(session: Session, *, limit: int = 200) -> list[AuditEvent]
     return list(
         session.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(bounded)).all()
     )
+
+
+def write_system_audit(
+    session: Session,
+    *,
+    action: str,
+    target_type: str,
+    target_id: str | None,
+    before: dict[str, Any] | None = None,
+    after: dict[str, Any] | None = None,
+    tenant_id: UUID | None = None,
+) -> AuditEvent:
+    """Audit row for something no signed-in person did, such as a verified Stripe webhook."""
+
+    event = AuditEvent(
+        tenant_id=tenant_id,
+        actor_scope="system",
+        actor_id=None,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        before=before,
+        after=after,
+        request_id=request_id_var.get(),
+    )
+    session.add(event)
+    session.flush()
+    return event

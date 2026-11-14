@@ -176,7 +176,7 @@ class PlatformMiddleware:
         }
         if self.settings.is_production:
             headers[b"strict-transport-security"] = b"max-age=31536000; includeSubDomains"
-        if path.startswith(("/platform/v1", "/tenant/v1", "/readyz", "/healthz", "/version")):
+        if path.startswith(("/platform/v1", "/tenant/v1", "/billing/v1", "/license/v1", "/readyz", "/healthz", "/version")):
             headers[b"cache-control"] = b"no-store"
         return [(name, value) for name, value in headers.items() if name not in already]
 

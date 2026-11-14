@@ -89,6 +89,19 @@ class Settings:
     metrics_enabled: bool = False
     metrics_token: str = ""
     data_dir: str = DEFAULT_DATA_DIR
+    # Licensing. "cloud" is the registry that issues licenses; "self_hosted" verifies one offline.
+    deployment: str = "cloud"
+    license_key: str = ""
+    license_server_url: str = ""
+    license_public_keys: str = ""
+    license_signing_key: str = ""
+    license_grace_days: int = 14
+    license_checkin_hours: int = 24
+    # Stripe, test mode only. Secrets are read from the environment and never logged.
+    stripe_secret_key: str = field(default="", repr=False)
+    stripe_webhook_secret: str = field(default="", repr=False)
+    stripe_prices: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # (price_id, "tier:interval")
+    public_base_url: str = ""
 
     @property
     def is_production(self) -> bool:
@@ -110,6 +123,18 @@ def _password_of(url: str) -> str:
         return make_url(url).password or ""
     except Exception:  # noqa: BLE001 - an unparsable URL is reported by the engine later
         return ""
+
+
+def _stripe_prices() -> tuple[tuple[str, str], ...]:
+    """STRIPE_PRICE_<TIER>_<MONTH|YEAR> -> (price_id, "tier:interval")."""
+
+    found: list[tuple[str, str]] = []
+    for tier in ("STARTER", "BUSINESS", "ENTERPRISE"):
+        for interval in ("MONTH", "YEAR"):
+            price = os.environ.get(f"STRIPE_PRICE_{tier}_{interval}", "").strip()
+            if price:
+                found.append((price, f"{tier.lower()}:{interval.lower()}"))
+    return tuple(found)
 
 
 def validate_production(settings: Settings, *, bootstrap_password: str = "") -> None:
@@ -138,6 +163,8 @@ def validate_production(settings: Settings, *, bootstrap_password: str = "") -> 
         problems.append("PLATFORM_COOKIE_SECURE must not be disabled in production")
     if settings.allow_stub_oidc:
         problems.append("PLATFORM_ALLOW_STUB_OIDC must be false in production")
+    if settings.stripe_secret_key and not settings.stripe_secret_key.startswith(("sk_test_", "rk_test_")):
+        problems.append("STRIPE_SECRET_KEY must be a Stripe test-mode key (sk_test_ or rk_test_)")
     if settings.metrics_enabled and not settings.metrics_token:
         problems.append("PLATFORM_METRICS_TOKEN is required when metrics are enabled")
     if problems:
@@ -180,6 +207,13 @@ def get_settings(*, require_secret: bool = True) -> Settings:
     if log_format not in {"json", "text"}:
         raise SettingsError("PLATFORM_LOG_FORMAT must be json or text")
 
+    deployment = (os.environ.get("PLATFORM_DEPLOYMENT", "cloud").strip() or "cloud").lower()
+    if deployment not in {"cloud", "self_hosted"}:
+        raise SettingsError("PLATFORM_DEPLOYMENT must be cloud or self_hosted")
+    stripe_secret_key = os.environ.get("STRIPE_SECRET_KEY", "").strip()
+    if stripe_secret_key and not stripe_secret_key.startswith(("sk_test_", "rk_test_")):
+        # Test mode only, in every environment. The message never echoes the key.
+        raise SettingsError("STRIPE_SECRET_KEY must be a Stripe test-mode key (sk_test_ or rk_test_)")
     settings = Settings(
         database_url=database_url,
         app_database_url=app_database_url,
@@ -204,6 +238,17 @@ def get_settings(*, require_secret: bool = True) -> Settings:
         metrics_enabled=_flag("PLATFORM_METRICS_ENABLED", False),
         metrics_token=os.environ.get("PLATFORM_METRICS_TOKEN", "").strip(),
         data_dir=os.environ.get("PLATFORM_DATA_DIR", "").strip() or DEFAULT_DATA_DIR,
+        deployment=deployment,
+        license_key=os.environ.get("PLATFORM_LICENSE_KEY", "").strip(),
+        license_server_url=os.environ.get("PLATFORM_LICENSE_SERVER_URL", "").strip().rstrip("/"),
+        license_public_keys=os.environ.get("PLATFORM_LICENSE_PUBLIC_KEYS", ""),
+        license_signing_key=os.environ.get("PLATFORM_LICENSE_SIGNING_KEY", "").replace("\\n", "\n"),
+        license_grace_days=_int("PLATFORM_LICENSE_GRACE_DAYS", 14),
+        license_checkin_hours=_int("PLATFORM_LICENSE_CHECKIN_HOURS", 24, minimum=1),
+        stripe_secret_key=stripe_secret_key,
+        stripe_webhook_secret=os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip(),
+        stripe_prices=_stripe_prices(),
+        public_base_url=os.environ.get("PLATFORM_PUBLIC_BASE_URL", "").strip().rstrip("/"),
     )
     if production and require_secret:
         validate_production(

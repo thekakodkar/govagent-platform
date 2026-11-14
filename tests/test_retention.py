@@ -6,6 +6,12 @@ from tests import accounts
 
 def test_purge_archives_snapshots_and_leaves_ledger_and_audit(client, session, world):
     accounts.login(client, accounts.ALPHA_ADMIN_EMAIL, accounts.ALPHA_ADMIN_PASSWORD)
+    # Starter keeps 30 days; the shared fixture tenants are on Enterprise (5 years).
+    begin_platform(session)
+    session.execute(
+        text("UPDATE tenants SET plan_id = (SELECT id FROM plans WHERE code = 'starter') WHERE id = :id"),
+        {"id": world.alpha.id},
+    )
     begin_tenant(session, world.alpha.id)
     snapshot_id = session.execute(
         text(

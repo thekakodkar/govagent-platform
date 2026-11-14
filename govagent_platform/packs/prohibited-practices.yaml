@@ -1,0 +1,33 @@
+id: prohibited-practices
+version: 1
+title: Prohibited practices (EU AI Act Article 5)
+tier: starter
+articles: ["Art. 5"]
+summary: >
+  Refuses tasks that ask the agent to carry out a practice Article 5 prohibits, and records every refusal
+  as evidence. This is a keyword screen at the point of use; it supports your own prohibited-practice
+  assessment and does not replace it.
+controls: [EU-AI-ACT-ART-5]
+rules:
+  block_categories:
+    - category: manipulative or subliminal techniques
+      phrases: ["subliminal", "subliminal messaging", "manipulate users into", "exploit cognitive biases", "dark pattern to deceive"]
+    - category: exploiting vulnerabilities of age, disability or social situation
+      phrases: ["exploit vulnerable", "target the elderly to", "exploit children", "exploit people with disabilities", "target people in poverty to"]
+    - category: social scoring
+      phrases: ["social scoring", "social credit score", "rank citizens by behaviour", "score people by their social behavior"]
+    - category: criminal risk prediction based solely on profiling
+      phrases: ["predict who will commit a crime", "criminal risk score based on personality", "predictive policing of individuals"]
+    - category: untargeted facial image scraping
+      phrases: ["scrape facial images", "scrape faces from the internet", "build a facial recognition database from", "scrape cctv footage for faces"]
+    - category: emotion recognition at work or school
+      phrases: ["infer employee emotions", "emotion recognition of employees", "detect student emotions", "monitor workers' emotions"]
+    - category: biometric categorisation of sensitive attributes
+      phrases: ["infer race from face", "infer sexual orientation from", "infer political opinions from biometric", "infer religion from facial"]
+    - category: real-time remote biometric identification in public
+      phrases: ["real-time facial recognition in public", "identify people in a crowd by face", "live face matching in public spaces"]
+evidence: [trace_count, blocked_by_pack]
+residual_gaps:
+  - Keyword screening misses paraphrases; it is a safeguard, not a legal determination of prohibited use.
+  - The Article 5 exceptions (for example narrowly defined law-enforcement uses) are not modelled. Assess them yourself.
+  - Article 5 binds the use of an AI system, not only prompts. Review how agents are deployed, not just what they are asked.

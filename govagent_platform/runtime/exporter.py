@@ -21,6 +21,9 @@ class TenantDatabaseExporter(BaseExporter):
         self.model_name: str | None = None
         self.tokens: int | None = None
         self.block_reason: str | None = None
+        self.pack_ids: list[str] = []
+        self.ai_disclosure = False
+        self.pii_detected = False
         self.exported = False
 
     async def export(self, snapshot_data: dict[str, Any]) -> bool:
@@ -41,6 +44,9 @@ class TenantDatabaseExporter(BaseExporter):
                     "model": self.model_name,
                     "tokens": self.tokens,
                     "block_reason": self.block_reason,
+                    "pack_ids": self.pack_ids,
+                    "ai_disclosure": self.ai_disclosure,
+                    "pii_detected": self.pii_detected,
                     "govagent_version": library_version,
                 },
                 guards_evaluated=list(snapshot_data.get("guards_evaluated") or []),

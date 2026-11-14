@@ -19,6 +19,7 @@ from govagent_platform.runtime.tool_map import load_tool_map
 from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.packs import rules_for_tenant
 from govagent_platform.services.quotas import month_spend_usd, plan_for_tenant
 
 logger = logging.getLogger("govagent_platform.runtime")
@@ -35,8 +36,9 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
     policy_row = session.get(TenantPolicy, agent_row.policy_id)
     if policy_row is None or policy_row.status != "active":
         raise ServiceError(409, "Agent policy is not active")
+    pack_rules = rules_for_tenant(session)
     try:
-        policy = hydrate_policy(policy_row.document)
+        policy = hydrate_policy(pack_rules.document_overlay(policy_row.document))
     except PolicyDocumentRejected as exc:
         raise ServiceError(422, exc.message) from exc
     except PermissionError as exc:
@@ -109,6 +111,7 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
         on_pending=on_pending,
         month_spend=spent,
         monthly_ceiling=ceiling,
+        pack_rules=pack_rules,
     )
     result = await runner.aexecute(task)
     if result.trace_id and not exporter.exported:
@@ -124,7 +127,7 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
         after={"status": result.status, "agent_id": str(agent_row.id)},
         tenant_id=actor.tenant_id,
     )
-    return {
+    response = {
         "trace_id": result.trace_id,
         "status": result.status,
         "output": result.output,
@@ -135,6 +138,9 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
         "guards_evaluated": result.guards_evaluated,
         "block_reason": result.block_reason,
     }
+    if pack_rules.disclosure:
+        response["ai_disclosure"] = pack_rules.disclosure
+    return response
 
 
 def list_executions(session: Session, actor: Actor) -> list[dict]:

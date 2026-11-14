@@ -7,6 +7,7 @@ from another origin is refused by the CSRF origin check. Add an origin to
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -17,13 +18,16 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
 from govagent_platform import __version__
+from govagent_platform.api.billing_public import router as billing_public_router
 from govagent_platform.api.health import router as health_router
 from govagent_platform.api.middleware import PlatformMiddleware
+from govagent_platform.api.packs import router as packs_router
 from govagent_platform.api.platform_admin import router as platform_router
+from govagent_platform.api.platform_licenses import router as platform_licenses_router
 from govagent_platform.api.runtime import router as runtime_router
 from govagent_platform.api.tenant_admin import router as tenant_router
 from govagent_platform.config import get_settings
-from govagent_platform.db import reset_engine
+from govagent_platform.db import begin_platform, get_session_factory, reset_engine
 from govagent_platform.observability import configure_logging, configure_tracing
 
 logger = logging.getLogger("govagent_platform")
@@ -57,6 +61,30 @@ def _ui_file(root: Path, full_path: str) -> Path | None:
     return fallback if fallback.is_file() else None
 
 
+def _checkin_once() -> str:
+    from govagent_platform.services.licensing import run_checkin
+
+    with get_session_factory()() as session:
+        begin_platform(session)
+        try:
+            outcome = run_checkin(session)
+            session.commit()
+        except Exception:
+            session.rollback()
+            logger.exception("license check-in crashed; the grace period applies")
+            return "failed"
+    return outcome
+
+
+async def _checkin_loop(interval_hours: int) -> None:
+    """Self-hosted only: phone home once a day. A failure never stops the app."""
+
+    while True:
+        outcome = await asyncio.to_thread(_checkin_once)
+        logger.info("license check-in", extra={"outcome": outcome})
+        await asyncio.sleep(interval_hours * 3600)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -72,11 +100,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             "govagent_version": library_version,
             "environment": settings.environment,
             "otlp_tracing": tracing,
+            "deployment": settings.deployment,
             "docs": settings.enable_docs,
             "metrics": settings.metrics_enabled,
         },
     )
+    checkin = None
+    if settings.deployment == "self_hosted" and settings.license_server_url:
+        checkin = asyncio.create_task(_checkin_loop(settings.license_checkin_hours))
     yield
+    if checkin is not None:
+        checkin.cancel()
     logger.info("shutdown: closing database pool")
     reset_engine()
 
@@ -100,6 +134,9 @@ def create_app() -> FastAPI:
     app.include_router(platform_router)
     app.include_router(tenant_router)
     app.include_router(runtime_router)
+    app.include_router(packs_router)
+    app.include_router(platform_licenses_router)
+    app.include_router(billing_public_router)
     ui_root = _ui_dir()
     if ui_root is not None:
 

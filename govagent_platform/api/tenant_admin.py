@@ -14,6 +14,8 @@ from govagent_platform.authz.permissions import (
     TENANT_ROLES_WRITE,
     TENANT_USERS_WRITE,
 )
+from govagent_platform.licensing.gates import require_feature
+from govagent_platform.licensing.tiers import FEATURE_SCIM, FEATURE_SSO
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import get_db, require, require_any
 from govagent_platform.services.audit import audit_payload, list_audit_events
@@ -155,7 +157,7 @@ def get_oidc_providers(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.post("/oidc-providers", status_code=201)
+@router.post("/oidc-providers", status_code=201, dependencies=[Depends(require_feature(FEATURE_SSO))])
 def post_oidc_provider(
     body: OidcProviderBody,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -268,7 +270,7 @@ def get_policies(
     return [policy_payload(row) for row in rows]
 
 
-@router.get("/scim/v2/Users")
+@router.get("/scim/v2/Users", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def get_scim_users(
     filter: str | None = None,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -280,7 +282,7 @@ def get_scim_users(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.post("/scim/v2/Users", status_code=201)
+@router.post("/scim/v2/Users", status_code=201, dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def post_scim_user(
     body: ScimUserBody,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -292,7 +294,7 @@ def post_scim_user(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.get("/scim/v2/Users/{user_id}")
+@router.get("/scim/v2/Users/{user_id}", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def get_scim_user(
     user_id: UUID,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -304,7 +306,7 @@ def get_scim_user(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.put("/scim/v2/Users/{user_id}")
+@router.put("/scim/v2/Users/{user_id}", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def put_scim_user(
     user_id: UUID,
     body: ScimUserBody,
@@ -317,7 +319,7 @@ def put_scim_user(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.get("/scim/v2/Groups")
+@router.get("/scim/v2/Groups", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def get_scim_groups(
     filter: str | None = None,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -329,7 +331,7 @@ def get_scim_groups(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.post("/scim/v2/Groups", status_code=201)
+@router.post("/scim/v2/Groups", status_code=201, dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def post_scim_group(
     body: ScimGroupBody,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -341,7 +343,7 @@ def post_scim_group(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.get("/scim/v2/Groups/{group_id}")
+@router.get("/scim/v2/Groups/{group_id}", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def get_scim_group(
     group_id: UUID,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),
@@ -353,7 +355,7 @@ def get_scim_group(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.put("/scim/v2/Groups/{group_id}")
+@router.put("/scim/v2/Groups/{group_id}", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def put_scim_group(
     group_id: UUID,
     body: ScimGroupBody,
@@ -366,7 +368,7 @@ def put_scim_group(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.patch("/scim/v2/Groups/{group_id}")
+@router.patch("/scim/v2/Groups/{group_id}", dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def patch_scim_group(
     group_id: UUID,
     body: ScimPatchBody,
@@ -379,7 +381,7 @@ def patch_scim_group(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.delete("/scim/v2/Groups/{group_id}", status_code=204)
+@router.delete("/scim/v2/Groups/{group_id}", status_code=204, dependencies=[Depends(require_feature(FEATURE_SCIM))])
 def delete_scim_group(
     group_id: UUID,
     actor: Actor = Depends(require(TENANT_USERS_WRITE)),

@@ -147,7 +147,7 @@ def world(session):
     )
 
     begin_platform(session)
-    plan = session.scalar(select(Plan).where(Plan.code == "community"))
+    plan = session.scalar(select(Plan).where(Plan.code == "enterprise"))  # gates are tested in test_tiers_gates.py
     assert plan is not None
     operator_role = session.scalar(
         select(Role).where(Role.scope == "platform", Role.code == "operator")
@@ -253,3 +253,39 @@ def client(session, world):
         yield test_client
     clear_settings_cache()
     reset_engine()
+
+
+@pytest.fixture
+def licensing_env(monkeypatch):
+    """Fresh Ed25519 key pair, Stripe test keys and price ids. List it before ``client``."""
+
+    from govagent_platform.config import clear_settings_cache
+    from govagent_platform.licensing import jws
+
+    private, public = jws.generate_keypair()
+    values = {
+        "PLATFORM_LICENSE_SIGNING_KEY": private.replace("\n", "\\n"),
+        "PLATFORM_LICENSE_PUBLIC_KEYS": public.replace("\n", "\\n"),
+        "STRIPE_SECRET_KEY": "sk_test_unit",
+        "STRIPE_WEBHOOK_SECRET": "whsec_unit",
+        "STRIPE_PRICE_BUSINESS_MONTH": "price_biz_m",
+        "STRIPE_PRICE_BUSINESS_YEAR": "price_biz_y",
+        "STRIPE_PRICE_ENTERPRISE_MONTH": "price_ent_m",
+        "STRIPE_PRICE_ENTERPRISE_YEAR": "price_ent_y",
+        "PLATFORM_PUBLIC_BASE_URL": "https://console.example.test",
+    }
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    clear_settings_cache()
+    yield SimpleNamespace(private=private, public=public, **values)
+    clear_settings_cache()
+
+
+def set_tier(session, tenant, tier: str, **kwargs):
+    """Put a fixture tenant on a tier the same way the billing webhook does."""
+
+    from govagent_platform.db import begin_platform
+    from govagent_platform.services.licensing import set_tenant_tier
+
+    begin_platform(session)
+    return set_tenant_tier(session, tenant, tier=tier, **kwargs)
