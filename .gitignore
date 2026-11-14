@@ -22,3 +22,8 @@ ui/playwright-report/
 .env
 .env.local
 .pypirc
+
+logs/
+.coverage
+coverage.xml
+sbom/

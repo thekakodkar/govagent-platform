@@ -35,6 +35,19 @@ export default function CompliancePage() {
         <p className="lede">The dossier is built from this tenant&apos;s stored rows. Download it for an auditor, then read the tenant audit log beside it.</p>
       </div>
       <Banner tone="error">{error}</Banner>
+      {dossier ? (
+        <section className="card" data-testid="mapped-controls">
+          <h2>Mapped controls</h2>
+          <p className="lede">
+            {dossier.control_mapping_disclaimer} Control mapping v{dossier.control_mapping_version}, govagent {dossier.framework_version}.
+          </p>
+          <div className="button-row">
+            {(dossier.mapped_controls || []).map((id) => (
+              <Badge key={id} value={id} />
+            ))}
+          </div>
+        </section>
+      ) : null}
       <section className="card">
         <div className="button-row">
           <button className="btn" data-testid="download-dossier" type="button" onClick={download} disabled={!dossier}>Download JSON</button>

@@ -8,7 +8,7 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 PLATFORM_ROOT = Path(__file__).resolve().parents[1]
 if str(PLATFORM_ROOT) not in sys.path:
@@ -21,6 +21,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+ADVISORY_LOCK_KEY = 7_020_261_114  # arbitrary constant shared by every migration runner
 
 
 def _database_url() -> str:
@@ -51,8 +52,16 @@ def run_migrations_online() -> None:
     )
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        # Replicas may start together and all run migrations: serialize them.
+        connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
+        connection.commit()  # the lock is session-level; end the implicit transaction before Alembic starts its own
+        try:
+            with context.begin_transaction():
+                context.run_migrations()
+        finally:
+            connection.commit()
+            connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": ADVISORY_LOCK_KEY})
+            connection.commit()
 
 
 if context.is_offline_mode():

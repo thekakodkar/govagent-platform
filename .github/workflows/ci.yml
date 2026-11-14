@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  backend:
+    name: Backend (lint, types, tests incl. RLS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: govagent_platform
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d govagent_platform"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PLATFORM_DATABASE_URL: postgresql+psycopg://postgres:postgres@127.0.0.1:5432/govagent_platform
+      PLATFORM_TEST_DATABASE_URL: postgresql+psycopg://govagent_app:govagent_app_local@127.0.0.1:5432/govagent_platform
+      PLATFORM_APP_DATABASE_URL: postgresql+psycopg://govagent_app:govagent_app_local@127.0.0.1:5432/govagent_platform
+      PLATFORM_SESSION_SECRET: ci-session-secret-not-used-elsewhere
+      PLATFORM_LLM_PROVIDER: scripted
+      HF_HOME: ${{ github.workspace }}/.hf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Locked requirements are in sync with poetry.lock
+        run: |
+          pip install poetry poetry-plugin-export
+          poetry check --lock
+          python scripts/export_requirements.py --check
+      - name: Install (CPU torch, hash-checked pins)
+        run: |
+          pip install --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==$(cat requirements/torch-version.txt)"
+          pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+          pip install --no-deps "en_core_web_lg @ https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl"
+          pip install --no-deps -e .
+          pip check
+      - uses: actions/cache@v4
+        with:
+          path: .hf
+          key: hf-all-MiniLM-L6-v2
+      - name: Ruff
+        run: ruff check govagent_platform tests migrations
+      - name: Mypy
+        run: mypy
+      - name: Pytest (includes the Postgres RLS and append-only tests)
+        run: pytest -q --cov=govagent_platform --cov-report=xml
+      - name: pip-audit (locked runtime dependencies)
+        run: pip-audit --require-hashes --disable-pip --no-deps -r requirements/runtime.txt
+        continue-on-error: false
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  ui:
+    name: UI (lint, build, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run build
+        env:
+          NEXT_OUTPUT: export
+      - run: npm audit --audit-level=high
+
+  chart:
+    name: Helm chart (lint, render)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/govagent-platform --set existingSecret=ci
+      - run: helm template ci deploy/helm/govagent-platform --set existingSecret=ci > /dev/null
+
+  image:
+    name: Image (build, compose smoke, e2e, scan, SBOM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [backend, ui, chart]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: govagent-platform:0.6.0
+          build-args: |
+            VERSION=0.6.0
+            REVISION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Compose up
+        run: docker compose up -d --no-build
+      - name: Smoke test
+        run: scripts/smoke.sh http://127.0.0.1:8070
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Browser journey (Playwright)
+        working-directory: ui
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Compose logs
+        if: failure()
+        run: docker compose logs --no-color --tail=300
+      - name: Container runs as non-root
+        run: |
+          uid="$(docker run --rm --entrypoint id govagent-platform:0.6.0 -u)"
+          test "$uid" = "10001"
+      - name: Trivy image scan (fails on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: govagent-platform:0.6.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          vuln-type: os,library
+      - name: SBOM (CycloneDX)
+        uses: anchore/sbom-action@v0
+        with:
+          image: govagent-platform:0.6.0
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          artifact-name: sbom.cdx.json
+      - name: Compose down
+        if: always()
+        run: docker compose down -v

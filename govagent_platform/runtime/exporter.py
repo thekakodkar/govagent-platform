@@ -20,9 +20,12 @@ class TenantDatabaseExporter(BaseExporter):
         self.approval_request_id: str | None = None
         self.model_name: str | None = None
         self.tokens: int | None = None
+        self.block_reason: str | None = None
+        self.exported = False
 
     async def export(self, snapshot_data: dict[str, Any]) -> bool:
         trace_id = str(snapshot_data.get("trace_id"))
+        library_version = _library_version()
         self.session.add(
             ExecutionSnapshotRow(
                 tenant_id=self.tenant_id,
@@ -36,6 +39,9 @@ class TenantDatabaseExporter(BaseExporter):
                     "incremental_costs": self.incremental_steps,
                     "approval_request_id": self.approval_request_id,
                     "model": self.model_name,
+                    "tokens": self.tokens,
+                    "block_reason": self.block_reason,
+                    "govagent_version": library_version,
                 },
                 guards_evaluated=list(snapshot_data.get("guards_evaluated") or []),
             )
@@ -53,5 +59,12 @@ class TenantDatabaseExporter(BaseExporter):
         self.session.flush()
         from govagent_platform.services.sinks import fanout_sinks
 
+        self.exported = True
         await fanout_sinks(self.session, snapshot_data)
         return True
+
+
+def _library_version() -> str:
+    from govagent import __version__
+
+    return str(__version__)

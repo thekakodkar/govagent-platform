@@ -5,17 +5,25 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "lint": "next lint --max-warnings 0",
+    "lint": "eslint . --max-warnings 0",
     "e2e": "playwright test"
   },
   "dependencies": {
-    "next": "14.2.35",
-    "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.49.1",
-    "eslint": "8.57.1",
-    "eslint-config-next": "^14.2.35"
+    "@playwright/test": "^1.65.1",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6"
+  },
+  "overrides": {
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.8"
+    }
+  },
+  "engines": {
+    "node": ">=20.9"
   }
 }

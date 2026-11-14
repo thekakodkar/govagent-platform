@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
-
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from govagent.telemetry.exporters.azure import AzureMonitorExporter
 from govagent.telemetry.exporters.cloudwatch import CloudWatchExporter
 from govagent.telemetry.exporters.mock import MockSOCExporter
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from govagent_platform.domain.models import TelemetrySink
 from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
+
+logger = logging.getLogger("govagent_platform.sinks")
 
 _TYPES = {"mock", "cloudwatch", "azure"}
 
@@ -88,4 +90,6 @@ async def fanout_sinks(session: Session, snapshot_data: dict[str, Any]) -> None:
                 continue
             await exporter.export(snapshot_data)
         except Exception:
+            # One failing sink must not fail the evaluate call, but it must not be silent either.
+            logger.warning("telemetry sink export failed", extra={"sink_type": row.sink_type}, exc_info=True)
             continue

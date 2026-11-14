@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -83,7 +83,7 @@ def activate_global_policy(session: Session, actor: Actor, policy_id: UUID) -> G
     for row in previous:
         row.status = "retired"
     policy.status = "active"
-    policy.activated_at = datetime.now(timezone.utc)
+    policy.activated_at = datetime.now(UTC)
     session.flush()
     write_audit(
         session,

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from govagent_platform.config import SettingsError, get_settings
 from govagent_platform.db import begin_authenticate, begin_platform, begin_tenant, get_session_factory
 from govagent_platform.domain.models import (
+    Identity,
     MembershipRole,
     PlatformRoleBinding,
     Role,
@@ -19,6 +20,7 @@ from govagent_platform.domain.models import (
     Tenant,
     TenantMembership,
 )
+from govagent_platform.observability import tenant_id_var
 from govagent_platform.security.context import Actor
 from govagent_platform.security.sessions import COOKIE_NAME, SessionError, cookie_identity, unsign_session
 
@@ -47,6 +49,10 @@ def _permissions_for_roles(session: Session, role_ids: list[UUID]) -> frozenset[
 
 def load_actor(session: Session, identity_id: UUID, scope: str, tenant_id: UUID | None) -> Actor:
     begin_authenticate(session)
+    identity = session.get(Identity, identity_id)
+    if identity is None or identity.status != "active":
+        # A disabled account loses access immediately, not when its cookie expires.
+        raise HTTPException(status_code=401, detail="Authentication required")
     if scope == "platform":
         role_ids = list(
             session.scalars(
@@ -81,6 +87,7 @@ def load_actor(session: Session, identity_id: UUID, scope: str, tenant_id: UUID 
         ).all()
     )
     begin_tenant(session, tenant_id, tenant.schema_name)
+    tenant_id_var.set(str(tenant_id))
     return Actor(
         identity_id=identity_id,
         scope="tenant",

@@ -1,4 +1,3 @@
-from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from govagent_platform.db import begin_tenant

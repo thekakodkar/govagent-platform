@@ -1,0 +1,78 @@
+# Production-shaped compose example (single host, behind your own TLS-terminating reverse proxy).
+# Read docs/deploy.md first. Nothing here is a default: every secret comes from the environment
+# or a .env file you create outside version control, and the API refuses to start in production
+# mode with a weak or example value.
+#
+#   cp deploy/prod.env.example .env   # then edit; never commit it
+#   docker compose -f docker-compose.prod.yml up -d --wait
+#
+# Postgres is assumed to be managed (RDS, Cloud SQL, ...) or run separately. The API container only
+# receives the restricted application-role URL; the owner URL is given to the one-shot migrate job.
+
+name: govagent-platform
+
+x-api-env: &api-env
+  PLATFORM_ENVIRONMENT: production
+  PLATFORM_APP_DATABASE_URL: ${PLATFORM_APP_DATABASE_URL:?set the govagent_app connection URL}
+  PLATFORM_SESSION_SECRET: ${PLATFORM_SESSION_SECRET:?set a random value of at least 32 characters}
+  PLATFORM_TRUST_PROXY_HEADERS: ${PLATFORM_TRUST_PROXY_HEADERS:-true}
+  PLATFORM_ALLOWED_ORIGINS: ${PLATFORM_ALLOWED_ORIGINS:-}
+  PLATFORM_LLM_PROVIDER: ${PLATFORM_LLM_PROVIDER:-scripted}
+  PLATFORM_LOG_FORMAT: json
+  PLATFORM_METRICS_ENABLED: ${PLATFORM_METRICS_ENABLED:-false}
+  PLATFORM_METRICS_TOKEN: ${PLATFORM_METRICS_TOKEN:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+  AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+  PLATFORM_LLM_MODEL: ${PLATFORM_LLM_MODEL:-}
+
+services:
+  migrate:
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.6.0}
+    command: ["migrate"]
+    restart: "no"
+    environment:
+      PLATFORM_ENVIRONMENT: production
+      PLATFORM_DATABASE_URL: ${PLATFORM_DATABASE_URL:?set the owner/superuser connection URL (migrations only)}
+      PLATFORM_OWNER_PASSWORD: ${PLATFORM_OWNER_PASSWORD:?set the govagent_owner password}
+      PLATFORM_APP_PASSWORD: ${PLATFORM_APP_PASSWORD:?set the govagent_app password}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  platform-api:
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.6.0}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    environment:
+      <<: *api-env
+      PLATFORM_RUN_MIGRATIONS: "false"
+    ports:
+      - "127.0.0.1:8070:8070"   # publish only to the reverse proxy on this host
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - platform-data:/var/lib/govagent-platform
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 3g, pids: 512 }
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-m", "govagent_platform.cli", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  platform-data:

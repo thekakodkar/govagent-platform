@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,8 +23,10 @@ from govagent_platform.db import begin_authenticate
 from govagent_platform.domain.models import Identity, Tenant, TenantMembership
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import current_actor, get_db, require, role_codes_for_identity
+from govagent_platform.security.login import dummy_hash, issue_session
 from govagent_platform.security.passwords import verify_password
-from govagent_platform.security.sessions import COOKIE_NAME, sign_session
+from govagent_platform.security.ratelimit import enforce, limiter, record_failure
+from govagent_platform.security.sessions import COOKIE_NAME
 from govagent_platform.services.audit import audit_payload, list_audit_events
 from govagent_platform.services.errors import ServiceError
 from govagent_platform.services.isolation import IsolationRejected, promote
@@ -52,6 +55,7 @@ from govagent_platform.services.tenants import (
 )
 
 router = APIRouter(prefix="/platform/v1", tags=["platform-admin"])
+logger = logging.getLogger("govagent_platform.auth")
 
 
 class LoginBody(BaseModel):
@@ -108,10 +112,7 @@ class OidcProviderBody(BaseModel):
 def _service_error(exc: TenantServiceError | PolicyServiceError | MembershipServiceError) -> HTTPException:
     detail: dict | str
     reasons = getattr(exc, "reasons", None)
-    if reasons:
-        detail = {"detail": exc.detail, "reasons": reasons}
-    else:
-        detail = exc.detail
+    detail = {"detail": exc.detail, "reasons": reasons} if reasons else exc.detail
     return HTTPException(status_code=exc.status_code, detail=detail)
 
 
@@ -129,17 +130,22 @@ def oidc_providers(session: Session = Depends(get_db)):
 
 
 @router.post("/session")
-def login(body: LoginBody, response: Response, session: Session = Depends(get_db)):
+def login(body: LoginBody, request: Request, response: Response, session: Session = Depends(get_db)):
     try:
         settings = get_settings()
     except SettingsError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    email = body.email.strip().lower()
+    throttle = enforce(request, email)
     begin_authenticate(session)
-    identity = session.scalar(select(Identity).where(Identity.email == body.email.strip().lower()))
-    if identity is None or identity.status != "active":
-        raise HTTPException(status_code=401, detail="Authentication required")
-    if not verify_password(body.password, identity.password_hash):
+    identity = session.scalar(select(Identity).where(Identity.email == email))
+    stored_hash = identity.password_hash if identity is not None and identity.status == "active" else None
+    # Always run one bcrypt comparison so unknown accounts cost the same time.
+    password_ok = verify_password(body.password, stored_hash or dummy_hash())
+    if identity is None or identity.status != "active" or stored_hash is None or not password_ok:
+        record_failure(throttle)
+        logger.warning("sign-in rejected", extra={"event": "auth.login_failed"})
         raise HTTPException(status_code=401, detail="Authentication required")
 
     platform_codes = role_codes_for_identity(session, identity.id)
@@ -161,6 +167,7 @@ def login(body: LoginBody, response: Response, session: Session = Depends(get_db
             if tenant is not None and tenant.status == "active":
                 usable.append(membership)
         if not usable:
+            record_failure(throttle)
             raise HTTPException(status_code=401, detail="Authentication required")
         if len(usable) > 1:
             raise HTTPException(
@@ -170,22 +177,8 @@ def login(body: LoginBody, response: Response, session: Session = Depends(get_db
         scope = "tenant"
         tenant_id = str(usable[0].tenant_id)
 
-    token = sign_session(
-        {
-            "identity_id": str(identity.id),
-            "scope": scope,
-            "tenant_id": tenant_id,
-        },
-        settings.session_secret,
-    )
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        httponly=True,
-        samesite="lax",
-        secure=settings.environment == "production",
-        path="/",
-    )
+    limiter.clear(throttle[1])
+    issue_session(response, settings, identity_id=str(identity.id), scope=scope, tenant_id=tenant_id)
     return {"scope": scope, "tenant_id": tenant_id}
 
 
@@ -199,31 +192,27 @@ def oidc_start(issuer: str, session: Session = Depends(get_db)):
 
 
 @router.post("/session/oidc/callback")
-def oidc_callback(body: OidcCallbackBody, response: Response, session: Session = Depends(get_db)):
+def oidc_callback(
+    body: OidcCallbackBody, request: Request, response: Response, session: Session = Depends(get_db)
+):
     try:
         settings = get_settings()
     except SettingsError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    throttle = enforce(request, body.subject)
     begin_authenticate(session)
     try:
         logged_in = finish_oidc(session, state=body.state, subject=body.subject)
     except ServiceError as exc:
+        if exc.status_code == 401:
+            record_failure(throttle)
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    token = sign_session(
-        {
-            "identity_id": logged_in["identity_id"],
-            "scope": logged_in["scope"],
-            "tenant_id": logged_in["tenant_id"],
-        },
-        settings.session_secret,
-    )
-    response.set_cookie(
-        COOKIE_NAME,
-        token,
-        httponly=True,
-        samesite="lax",
-        secure=settings.environment == "production",
-        path="/",
+    issue_session(
+        response,
+        settings,
+        identity_id=str(logged_in["identity_id"]),
+        scope=str(logged_in["scope"]),
+        tenant_id=logged_in["tenant_id"],
     )
     return {"scope": logged_in["scope"], "tenant_id": logged_in["tenant_id"]}
 

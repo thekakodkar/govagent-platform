@@ -16,6 +16,26 @@ from govagent_platform.authz.permissions import (
 )
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import get_db, require, require_any
+from govagent_platform.services.audit import audit_payload, list_audit_events
+from govagent_platform.services.errors import ServiceError
+from govagent_platform.services.memberships import (
+    MembershipServiceError,
+    create_identity,
+    create_membership,
+    grant_role,
+    list_assignable_roles,
+    list_members,
+)
+from govagent_platform.services.oidc import create_oidc_provider, list_tenant_providers
+from govagent_platform.services.policies import (
+    PolicyServiceError,
+    activate_tenant_policy,
+    active_floor,
+    draft_tenant_policy,
+    global_policy_payload,
+    list_tenant_policies,
+    policy_payload,
+)
 from govagent_platform.services.scim import (
     create_group,
     create_user,
@@ -27,26 +47,6 @@ from govagent_platform.services.scim import (
     patch_group,
     replace_group,
     replace_user,
-)
-from govagent_platform.services.audit import audit_payload, list_audit_events
-from govagent_platform.services.memberships import (
-    MembershipServiceError,
-    create_identity,
-    create_membership,
-    grant_role,
-    list_assignable_roles,
-    list_members,
-)
-from govagent_platform.services.errors import ServiceError
-from govagent_platform.services.oidc import create_oidc_provider, list_tenant_providers
-from govagent_platform.services.policies import (
-    PolicyServiceError,
-    activate_tenant_policy,
-    active_floor,
-    draft_tenant_policy,
-    global_policy_payload,
-    list_tenant_policies,
-    policy_payload,
 )
 
 router = APIRouter(prefix="/tenant/v1", tags=["tenant-admin"])

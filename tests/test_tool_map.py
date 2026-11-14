@@ -1,8 +1,8 @@
 from govagent.registry import registry
 from govagent.registry.manager import GlobalRegistry
 
-from tests.runtime_support import activate_tenant_policy, make_agent, script_task
 from govagent_platform.runtime.tool_map import authorize
+from tests.runtime_support import activate_tenant_policy, make_agent, script_task
 
 
 def test_unknown_tool_is_blocked_and_global_registries_stay_unchanged(client):

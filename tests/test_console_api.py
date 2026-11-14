@@ -4,7 +4,6 @@ from uuid import uuid4
 
 from govagent_platform.db import begin_tenant
 from govagent_platform.domain.models import ExecutionSnapshotRow
-
 from tests import accounts
 
 

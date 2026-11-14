@@ -7,8 +7,9 @@ only has the tools loaded for this request.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Any, Callable
+from typing import Any
 
 from govagent.registry.manager import GlobalRegistry
 from govagent.registry.schemas import FinancialTransactionIntent, ToolManifest
@@ -53,7 +54,7 @@ def validate_tenant_intent(tool_map: dict[str, Any], tool_name: str | None, argu
     if hook is not None:
         hook(tool_map)
     local = _RequestTools({name: registry_entry(row) for name, row in tool_map.items()})
-    return GlobalRegistry.validate_intent_schema(local, tool_name, arguments or {})
+    return GlobalRegistry.validate_intent_schema(local, tool_name or "", arguments or {})  # type: ignore[arg-type]
 
 
 def _noop(*args, **kwargs):

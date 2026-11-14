@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -147,7 +147,7 @@ def suspend_tenant(session: Session, actor: Actor, tenant_id: UUID) -> Tenant:
         raise TenantServiceError(409, "Tenant is already suspended")
     before = {"status": tenant.status}
     tenant.status = "suspended"
-    tenant.suspended_at = datetime.now(timezone.utc)
+    tenant.suspended_at = datetime.now(UTC)
     session.flush()
     write_audit(
         session,

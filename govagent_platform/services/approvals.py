@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -110,10 +110,10 @@ async def cast_vote(session: Session, actor: Actor, request_id: UUID, decision: 
     veto = any(item["decision"] == "REJECTED" for item in votes)
     if veto:
         request.status = "rejected"
-        request.resolved_at = datetime.now(timezone.utc)
+        request.resolved_at = datetime.now(UTC)
     elif approved:
         request.status = "approved"
-        request.resolved_at = datetime.now(timezone.utc)
+        request.resolved_at = datetime.now(UTC)
     else:
         request.status = "pending"
     if manager.history:

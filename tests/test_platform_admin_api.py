@@ -1,5 +1,4 @@
 from govagent_platform.cli import BootstrapError, bootstrap_operator
-
 from tests import accounts
 
 

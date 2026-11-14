@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from govagent_platform.domain.models import AuditEvent
+from govagent_platform.observability import request_id_var
 from govagent_platform.security.context import Actor
 
 
@@ -24,6 +25,8 @@ def write_audit(
     tenant_id: UUID | None = None,
     request_id: str | None = None,
 ) -> AuditEvent:
+    if request_id is None:
+        request_id = request_id_var.get()
     event = AuditEvent(
         tenant_id=tenant_id,
         actor_scope=actor.scope,

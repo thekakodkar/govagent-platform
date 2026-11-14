@@ -1,0 +1,129 @@
+# Deployment runbook
+
+The platform ships as one private container image (API plus the static console on one origin) and
+needs PostgreSQL 14 or newer (16 is what CI and compose use). It is never published to PyPI. Build it, push it to your own
+registry (the release workflow pushes tagged builds to this repository's private GHCR package) and
+run it with a migration step that is separate from the API.
+
+```
+docker build --build-arg VERSION=0.6.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.6.0 .
+```
+
+Always deploy a versioned tag (`0.6.0`) or a digest, never `latest`.
+
+## 1. Prerequisites
+
+| | |
+| --- | --- |
+| PostgreSQL | 14+, TLS on, a database `govagent_platform`. Backups enabled (section 7). |
+| Reverse proxy | Terminates TLS, forwards `X-Forwarded-For` / `X-Forwarded-Proto`, adds its own request limits. |
+| Memory | About 3 GB per API process. The first evaluation of an agent loads Presidio and the sentence-transformer. |
+| Secrets store | Anything that can inject environment variables (Kubernetes Secret, Vault agent, SSM, ...). |
+
+## 2. Secrets and configuration
+
+Generate every secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PLATFORM_ENVIRONMENT=production` | all | Turns on the checks below. Any other value is non-production. |
+| `PLATFORM_APP_DATABASE_URL` | API | `govagent_app` role. The only database credential the API holds. Add `?sslmode=require`. |
+| `PLATFORM_DATABASE_URL` | migrate job | Owner/superuser. Not set on the API. |
+| `PLATFORM_OWNER_PASSWORD`, `PLATFORM_APP_PASSWORD` | first migration | Passwords for `govagent_owner` and `govagent_app`. Refused if they are known local values. |
+| `PLATFORM_SESSION_SECRET` | API | 32+ characters. Rotating it signs everyone out. |
+| `PLATFORM_BOOTSTRAP_EMAIL`, `PLATFORM_BOOTSTRAP_PASSWORD` | API, first start only | Creates the first operator (12+ characters in production). Remove afterwards. |
+| `PLATFORM_COOKIE_SECURE` | API | Defaults to true in production. |
+| `PLATFORM_TRUST_PROXY_HEADERS` | API | `true` only behind a proxy you control, so rate limits see the real client address. |
+| `PLATFORM_ALLOWED_ORIGINS` | API | Comma-separated. Empty (same origin) in the normal layout. |
+| `PLATFORM_SESSION_TTL_SECONDS` | API | Default 28800. |
+| `PLATFORM_LOGIN_RATE_LIMIT`, `PLATFORM_LOGIN_RATE_WINDOW_SECONDS` | API | Failed sign-ins before 429: default 10 per 300 s, per client address and per account. |
+| `PLATFORM_MAX_BODY_BYTES` | API | Default 1 MiB. |
+| `PLATFORM_DB_POOL_SIZE`, `PLATFORM_DB_MAX_OVERFLOW`, `PLATFORM_DB_POOL_TIMEOUT_SECONDS`, `PLATFORM_DB_POOL_RECYCLE_SECONDS`, `PLATFORM_DB_STATEMENT_TIMEOUT_MS` | API | Defaults 10 / 10 / 30 / 1800 / 30000. Size so `workers x (pool + overflow)` stays under Postgres `max_connections`. |
+| `PLATFORM_WORKERS` | container | Uvicorn workers, default 1. Each worker loads the models. Prefer more replicas. |
+| `PLATFORM_SHUTDOWN_TIMEOUT` | container | Graceful drain, seconds, default 30. Keep the orchestrator grace period above it. |
+| `PLATFORM_ENABLE_DOCS` | API | Off in production. |
+| `PLATFORM_ALLOW_STUB_OIDC` | API | Must stay false in production (startup fails otherwise). |
+| `PLATFORM_LLM_PROVIDER` / `PLATFORM_LLM_MODEL` | API | `scripted` (default), `ollama`, `openai`, `azure_openai`, `anthropic`. Credentials: `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT`, `ANTHROPIC_API_KEY`, `OLLAMA_BASE_URL`. |
+| `PLATFORM_LOG_LEVEL`, `PLATFORM_LOG_FORMAT` | API | `INFO`, `json` (or `text`). |
+| `PLATFORM_METRICS_ENABLED`, `PLATFORM_METRICS_TOKEN` | API | `/metrics` is 404 unless enabled; a bearer token is required when it is. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED` | API | Standard OpenTelemetry variables; tracing is off without an endpoint. |
+| `PLATFORM_DATA_DIR` | API | Writable scratch directory (default `/var/lib/govagent-platform` in the image). |
+
+The library's own JSONL audit file is disabled (`GOVAGENT_DISABLE_AUDIT_LOG=1` in the image). The
+platform writes its audit trail to the `audit_events` table instead.
+
+## 3. Migrate, then start
+
+Run migrations once per release with the owner URL, then start the API with `PLATFORM_RUN_MIGRATIONS=false`.
+The migration step takes an advisory lock, so it is safe if two run at once. Migrations are additive:
+they never drop or rewrite `audit_events` or `fiscal_ledger_entries`.
+
+Docker Compose (single host): `docker-compose.prod.yml` and `deploy/prod.env.example` do exactly this
+(`migrate` job, then `platform-api`, read-only filesystem, dropped capabilities, healthcheck).
+
+```
+cp deploy/prod.env.example .env && $EDITOR .env
+docker compose -f docker-compose.prod.yml up -d --wait
+```
+
+Kubernetes / Helm: `deploy/helm/govagent-platform` is a minimal chart: a pre-install/upgrade migration
+Job, a Deployment with probes and a restricted security context, a Service, and an optional Ingress.
+Supply secrets as an existing Secret (`existingSecret`), not in values.
+
+```
+helm upgrade --install govagent-platform deploy/helm/govagent-platform \
+  --set image.repository=ghcr.io/thekakodkar/govagent-platform --set image.tag=0.6.0 \
+  --set existingSecret=govagent-platform-secrets
+```
+
+## 4. Probes and observability
+
+| Endpoint | Use |
+| --- | --- |
+| `GET /healthz` | Liveness. Never touches the database. |
+| `GET /readyz` | Readiness. 503 when the database is down or the schema is behind this build. |
+| `GET /version` | Platform and library versions. |
+| `GET /metrics` | Prometheus text, if enabled: `platform_http_requests_total`, `platform_http_request_duration_seconds`, `platform_evaluations_total`, `platform_login_failures_total`, `platform_rate_limited_total`. |
+
+Logs are one JSON object per line on stdout with `request_id` (also returned as `X-Request-ID`
+and stored on audit events), `tenant_id` and route labels. Never log request bodies; the platform
+does not. Set `OTEL_EXPORTER_OTLP_ENDPOINT` for traces.
+
+## 5. First operator and tenants
+
+With `PLATFORM_BOOTSTRAP_EMAIL` / `PLATFORM_BOOTSTRAP_PASSWORD` set, the first start creates one
+operator and later starts leave it alone. Sign in, create a tenant, provision its first admin,
+activate a global floor policy. Unset the bootstrap variables afterwards.
+
+## 6. TLS and proxy
+
+Terminate TLS at the proxy. Forward `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`. Set
+`PLATFORM_TRUST_PROXY_HEADERS=true` only when nothing but the proxy can reach the container. Do not
+publish port 8070 publicly. Add proxy-level rate limits on `/platform/v1/session`; the in-app limiter is
+per process.
+
+## 7. Backups and restore
+
+* Back up the `govagent_platform` database (managed snapshots or `pg_dump -Fc`). It holds everything,
+  including the append-only audit and ledger tables; treat backups as sensitive.
+* Test restores: restore into a scratch instance, run `entrypoint.sh migrate` (a no-op at the same
+  revision) and check `/readyz`.
+* Point-in-time recovery is recommended; the audit trail is the system of record.
+* The role passwords live in your secrets store. After a restore the roles exist already; the migration
+  does not reset their passwords.
+* Rotating a role password: `ALTER ROLE govagent_app PASSWORD '...'`, update the secret, roll the API.
+  Rotate `govagent_owner` the same way and update the migrate job's URL.
+
+## 8. Shutdown and scaling
+
+The container traps SIGTERM through uvicorn and drains for `PLATFORM_SHUTDOWN_TIMEOUT` seconds. Give
+the orchestrator a longer grace period (the prod compose file uses 40 s). Replicas are stateless; sessions
+are signed cookies, so any replica can serve any request.
+
+## 9. Pre-flight checklist
+
+- [ ] `PLATFORM_ENVIRONMENT=production`; the API starts (it refuses weak values).
+- [ ] `/readyz` is 200; `/docs` is 404; HTTPS and HSTS visible at the proxy.
+- [ ] API pods hold only `PLATFORM_APP_DATABASE_URL`; owner URL only in the migrate job.
+- [ ] Bootstrap variables removed after the first operator exists.
+- [ ] Backups and a restore test; alerting on `/readyz` and the login failure counter.

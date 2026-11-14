@@ -1,0 +1,62 @@
+# Upgrade guide
+
+## 0.5.0 to 0.6.0
+
+0.6.0 aligns the platform with govagent 3.5.0 and hardens it for production. The database changes
+are one additive migration (`20261114_0008`, a read grant for the readiness probe); no audit or
+ledger data is touched. Take a backup, run the migration job, then roll the API.
+
+### Behavior changes
+
+| Area | 0.5.0 | 0.6.0 |
+| --- | --- | --- |
+| Library, Python | `govagent[enterprise]>=3.0.3,<3.2.0`, Python 3.10+ | `govagent[enterprise]>=3.5.0,<4` (3.5.0 verified), Python 3.11+ |
+| Tool authorization | Depended on a global-registry shadow tool | The platform enforces the tenant allow-list and registered tools itself. A call to a tool that is not authorized returns status **`blocked`** with reason `UNAUTHORIZED TOOL` (previously `denied` or an exception). Update clients that match on `denied`. |
+| High-risk tools | Approval via HITL | Unchanged flow, now raised from `evaluate`, and evidence exports derive Article 14 oversight from stored approvals. |
+| `execute` | Did not call tools | The library now really calls registered tools. The platform overrides tool execution so the control plane authorizes the call and never runs tenant tool code. |
+| Audit | Library JSONL file as a side effect | Disabled (`GOVAGENT_DISABLE_AUDIT_LOG=1`). Everything goes to `audit_events`. Remove any volume or log shipping that relied on `logs/audit_trail.jsonl`. |
+| Evaluate response | `status`, output | Adds `selected_model`, `total_tokens`, `cost_usd` (float), `guards_evaluated`, `block_reason`. If the runtime cannot run, the API fails closed with 503. |
+| PII | Heuristic | Uses the library PrivacyGuard flags (`contains_pii`, `last_execution_had_pii`). |
+| Evidence export | Controls only | Adds `mapped_controls` with the library compliance mapping and the text "mapped evidence is not a certification". |
+| LLM providers | scripted, ollama | Also `openai`, `azure_openai`, `anthropic` (set `PLATFORM_LLM_PROVIDER`). |
+| MCP | none | `POST /tenant/v1/agents/{id}/mcp/authorize`: a policy decision point built on `GovernedMCPGateway`. It returns `authorized` with the redacted arguments to forward, or a block or pending approval. The platform never calls the MCP server. |
+| Sessions | Signed cookie with no expiry, SameSite=Lax | Signed, expiring (8 h), `SameSite=Strict`, identity status checked on every request. Everyone is signed out once at upgrade. |
+| Stub OIDC (`stub://`) | Always on | Only when `PLATFORM_ALLOW_STUB_OIDC` is true, which defaults to false in production and refuses to start if enabled there. |
+| API docs | Always on | Off in production (`PLATFORM_ENABLE_DOCS`). |
+| Startup validation | Minimal | In production: session secret 32+ chars and not an example, DB passwords not local defaults, bootstrap password 12+ chars, secure cookies. |
+| `PLATFORM_DATABASE_URL` | Required by the API | Optional for the API (migrations only), so the API never needs the owner credentials. |
+| Image | Root, `latest`-style tags, CUDA torch | uid 10001, versioned tags, CPU torch, hash-locked dependencies, baked models (`HF_HUB_OFFLINE=1`), healthcheck. The writable data directory is `/var/lib/govagent-platform`. |
+| Ports (compose) | all interfaces | Published on 127.0.0.1 only. |
+
+### New settings
+
+`PLATFORM_ALLOWED_ORIGINS`, `PLATFORM_TRUST_PROXY_HEADERS`, `PLATFORM_SESSION_TTL_SECONDS`,
+`PLATFORM_LOGIN_RATE_LIMIT`, `PLATFORM_LOGIN_RATE_WINDOW_SECONDS`, `PLATFORM_MAX_BODY_BYTES`,
+`PLATFORM_DB_*`, `PLATFORM_ENABLE_DOCS`, `PLATFORM_ALLOW_STUB_OIDC`, `PLATFORM_COOKIE_SECURE`,
+`PLATFORM_LOG_LEVEL`, `PLATFORM_LOG_FORMAT`, `PLATFORM_METRICS_*`, `PLATFORM_WORKERS`,
+`PLATFORM_SHUTDOWN_TIMEOUT`, `PLATFORM_RUN_MIGRATIONS`, `PLATFORM_LLM_MODEL`. Defaults are in
+`govagent_platform/config.py`; see docs/deploy.md.
+
+### Steps
+
+1. Back up the database.
+2. Build or pull `govagent-platform:0.6.0`.
+3. Run the migrate job (`entrypoint.sh migrate`) with the owner URL.
+4. Roll the API with `PLATFORM_RUN_MIGRATIONS=false` and only the app-role URL.
+5. Check `/readyz`, `/version` (platform 0.6.0, govagent 3.5.0) and sign in.
+6. Re-run evaluations used by integrations and update any check for status `denied` to `blocked`.
+
+### Rollback
+
+The 0.6.0 migration is additive and harmless to 0.5.0. Redeploy the 0.5.0 image and, if needed,
+restore the backup. 0.5.0 does not understand the new session cookie format; users sign in again.
+
+## Library alignment (govagent 3.5.0)
+
+The platform's own workarounds for old library defects were removed (global-registry shadow tools,
+manual policy projection, post-hoc PII regexes, ledger monkeypatching). What it now relies on:
+`ExecutiveAgent.aexecute`, `Policy` with `registry_alignment` / `oversight`, `TelemetryManager`
+with `persist_jsonl=False`, `CircuitBreaker.check_transaction_limit`, `check_semantic_alignment`,
+PrivacyGuard flags, `selected_model`, `__version__`, `GovernedMCPGateway`, the OpenAI, Azure and
+Anthropic clients and `govagent.compliance`. The `govagent` pin is `>=3.5.0,<4`; bump the lock with
+`poetry lock` and regenerate the image requirements with `python scripts/export_requirements.py`.

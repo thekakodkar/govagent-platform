@@ -65,7 +65,7 @@ export default function RuntimePage() {
         <Field label="Task"><textarea data-testid="eval-task" value={task} onChange={(event) => setTask(event.target.value)} required /></Field>
         <button className="btn" data-testid="eval-run" type="submit" disabled={!agentId}>Evaluate</button>
         {result ? (
-          <div>
+          <div data-testid="eval-result">
             <p><Badge value={result.status} /> {result.trace_id ? <span className="mono">{result.trace_id}</span> : null}</p>
             {result.output ? <p>{result.output}</p> : null}
             <JsonBlock value={result} />

@@ -1,18 +1,25 @@
-# Local Postgres for the govagent-platform control plane.
-# The password below is a local-development default only. Do not reuse it anywhere else.
-# govagent_owner and govagent_app are created by Alembic, not by this file.
+# Local stack for govagent-platform: Postgres + the API with the console on the same origin.
+#
+#   docker compose up --build        console http://127.0.0.1:8070   API docs http://127.0.0.1:8070/docs
+#   login: operator@localhost / operator-local-only
+#
+# Every credential below is a local-development default. Do not reuse any of them. For anything
+# shared use docker-compose.prod.yml (see docs/deploy.md). govagent_owner and govagent_app are
+# created by Alembic, not by this file.
 
 name: govagent-platform
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: govagent_platform
     ports:
-      - "54329:5432"
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d govagent_platform"]
       interval: 5s
@@ -23,19 +30,32 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: govagent-platform:0.5.0
+      args:
+        VERSION: "0.6.0"
+    image: govagent-platform:0.6.0
     ports:
-      - "8070:8070"
+      - "127.0.0.1:8070:8070"
     environment:
       PLATFORM_DATABASE_URL: postgresql+psycopg://postgres:postgres@postgres:5432/govagent_platform
       PLATFORM_APP_DATABASE_URL: postgresql+psycopg://govagent_app:govagent_app_local@postgres:5432/govagent_platform
       PLATFORM_SESSION_SECRET: local-dev-only-change-me
       PLATFORM_ENVIRONMENT: local
       PLATFORM_LLM_PROVIDER: scripted
-      PLATFORM_UI_DIR: /app/platform/ui/out
       # Local bootstrap only. Override both before any shared deployment.
       PLATFORM_BOOTSTRAP_EMAIL: operator@localhost
       PLATFORM_BOOTSTRAP_PASSWORD: operator-local-only
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - platform-data:/var/lib/govagent-platform
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
+
+volumes:
+  pgdata:
+  platform-data:

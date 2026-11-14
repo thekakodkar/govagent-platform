@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+
 def _locate_roots() -> tuple[Path, Path, Path | None]:
     """Standalone repo root, or a monorepo that still nests this package under platform/."""
 

@@ -1,0 +1,42 @@
+image:
+  repository: ghcr.io/thekakodkar/govagent-platform
+  tag: ""            # defaults to appVersion; never use "latest"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []  # private registry: [{name: ghcr-pull}]
+
+replicaCount: 2
+
+# Existing Secret holding the credentials. Keys:
+#   PLATFORM_APP_DATABASE_URL, PLATFORM_SESSION_SECRET            (API)
+#   PLATFORM_DATABASE_URL, PLATFORM_OWNER_PASSWORD, PLATFORM_APP_PASSWORD   (migration Job only)
+#   optional: PLATFORM_BOOTSTRAP_EMAIL, PLATFORM_BOOTSTRAP_PASSWORD, PLATFORM_METRICS_TOKEN,
+#             OPENAI_API_KEY, AZURE_OPENAI_API_KEY, ANTHROPIC_API_KEY
+existingSecret: ""
+
+env:                  # non-secret settings
+  PLATFORM_ENVIRONMENT: production
+  PLATFORM_TRUST_PROXY_HEADERS: "true"
+  PLATFORM_LLM_PROVIDER: scripted
+  PLATFORM_LOG_FORMAT: json
+extraEnv: []          # e.g. OTEL_EXPORTER_OTLP_ENDPOINT, PLATFORM_ALLOWED_ORIGINS
+
+migration:
+  enabled: true
+
+service:
+  port: 8070
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  annotations: {}
+
+resources:
+  requests: { cpu: 500m, memory: 2Gi }
+  limits: { memory: 3Gi }
+
+terminationGracePeriodSeconds: 40
+podDisruptionBudget:
+  minAvailable: 1

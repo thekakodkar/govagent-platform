@@ -82,7 +82,8 @@ test("operator provisions a tenant and the admin governs a run", async ({ page }
   await page.getByTestId("eval-agent").selectOption({ label: `payer-${slug}` });
   await page.getByTestId("eval-task").fill(task);
   await page.getByTestId("eval-run").click();
-  await expect(page.getByText("pending").first()).toBeVisible({ timeout: 120000 });
+  // The first evaluation of an agent loads the Presidio and sentence-transformer models, so allow time.
+  await expect(page.getByTestId("eval-result")).toContainText("pending", { timeout: 120000 });
 
   await page.getByRole("link", { name: "Approvals" }).click();
   await page.getByRole("button", { name: "Open" }).first().click();
@@ -93,4 +94,6 @@ test("operator provisions a tenant and the admin governs a run", async ({ page }
   await expect(page.getByRole("heading", { name: "CFO risk" })).toBeVisible();
   await page.getByRole("link", { name: "Compliance" }).click();
   await expect(page.getByTestId("download-dossier")).toBeEnabled();
+  await expect(page.getByTestId("mapped-controls")).toContainText("not a certification");
+  await expect(page.getByTestId("mapped-controls")).toContainText("EU-AI-ACT-ART-14");
 });

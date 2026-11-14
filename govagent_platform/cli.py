@@ -13,7 +13,7 @@ import sys
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from govagent_platform.config import SettingsError, get_settings
+from govagent_platform.config import KNOWN_LOCAL_SECRETS, PRODUCTION, SettingsError, get_settings
 from govagent_platform.db import begin_platform
 from govagent_platform.domain.models import Identity, PlatformRoleBinding, Role
 from govagent_platform.security.passwords import hash_password
@@ -94,6 +94,12 @@ def bootstrap_from_env() -> int:
             file=sys.stderr,
         )
         return 1
+    if (
+        os.environ.get("PLATFORM_ENVIRONMENT", "local").strip().lower() == PRODUCTION
+        and password in KNOWN_LOCAL_SECRETS
+    ):
+        print("PLATFORM_BOOTSTRAP_PASSWORD is a known local value; refusing in production.", file=sys.stderr)
+        return 1
     try:
         bootstrap_operator(email, password)
     except BootstrapError as exc:
@@ -109,15 +115,33 @@ def bootstrap_from_env() -> int:
     return 0
 
 
+def healthcheck(url: str) -> int:
+    from urllib.error import URLError
+    from urllib.request import urlopen
+
+    if not url.startswith(("http://127.0.0.1", "http://localhost")):
+        print("healthcheck only probes the local process", file=sys.stderr)
+        return 2
+    try:
+        with urlopen(url, timeout=3) as response:  # noqa: S310 - scheme and host are restricted above
+            return 0 if response.status == 200 else 1
+    except (URLError, OSError):
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="govagent_platform.cli")
     sub = parser.add_subparsers(dest="command", required=True)
     boot = sub.add_parser("bootstrap-operator")
     boot.add_argument("--email", required=True)
     sub.add_parser("bootstrap-from-env")
+    check = sub.add_parser("healthcheck", help="Exit 0 when the local API answers /healthz (Docker HEALTHCHECK).")
+    check.add_argument("--url", default="http://127.0.0.1:8070/healthz")
     args = parser.parse_args(argv)
     if args.command == "bootstrap-from-env":
         return bootstrap_from_env()
+    if args.command == "healthcheck":
+        return healthcheck(args.url)
     if args.command != "bootstrap-operator":
         return 2
     if not sys.stdin.isatty():

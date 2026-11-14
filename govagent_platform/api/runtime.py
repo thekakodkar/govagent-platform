@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,7 @@ from govagent_platform.authz.permissions import (
     TENANT_SINKS_WRITE,
     TENANT_TOOLS_WRITE,
 )
+from govagent_platform.observability import EVALUATIONS
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import get_db, require, require_any
 from govagent_platform.services.agents import agent_payload, create_agent, list_agents
@@ -29,6 +31,7 @@ from govagent_platform.services.approvals import (
 )
 from govagent_platform.services.errors import ServiceError
 from govagent_platform.services.evidence_export import compliance_dossier, financial_overview
+from govagent_platform.services.mcp import authorize_mcp_call
 from govagent_platform.services.runtime import evaluate_agent, execution_payload, list_executions
 from govagent_platform.services.sinks import create_sink, list_sinks, sink_payload
 from govagent_platform.services.tools import create_tool, list_tools, tool_payload
@@ -55,6 +58,11 @@ class ToolBody(BaseModel):
 
 class EvaluateBody(BaseModel):
     task: str = Field(min_length=1)
+
+
+class McpAuthorizeBody(BaseModel):
+    tool: str = Field(min_length=1, max_length=200)
+    arguments: dict = Field(default_factory=dict)
 
 
 class VoteBody(BaseModel):
@@ -134,8 +142,14 @@ def get_tools(
     return [tool_payload(row) for row in rows]
 
 
+# These handlers are plain ``def`` on purpose. FastAPI runs them in its worker
+# thread pool, and each one drives the library's async loop with ``asyncio.run``.
+# The database work is synchronous, so declaring them ``async def`` would block
+# the server's event loop (and every other request) for the length of an evaluation.
+
+
 @router.post("/agents/{agent_id}/evaluate")
-async def post_evaluate(
+def post_evaluate(
     agent_id: UUID,
     body: EvaluateBody,
     actor: Actor = Depends(require(TENANT_RUNTIME_EVALUATE)),
@@ -143,7 +157,8 @@ async def post_evaluate(
 ):
     try:
         with platform_span("tenant.evaluate") as span:
-            result = await evaluate_agent(session, actor, agent_id, body.task)
+            result = asyncio.run(evaluate_agent(session, actor, agent_id, body.task))
+            EVALUATIONS.labels(str(result.get("status"))).inc()
             annotate(
                 span,
                 tenant_id=str(actor.tenant_id) if actor.tenant_id else None,
@@ -151,6 +166,21 @@ async def post_evaluate(
                 status=result.get("status"),
             )
             return result
+    except ServiceError as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/agents/{agent_id}/mcp/authorize")
+def post_mcp_authorize(
+    agent_id: UUID,
+    body: McpAuthorizeBody,
+    actor: Actor = Depends(require(TENANT_RUNTIME_EVALUATE)),
+    session: Session = Depends(get_db),
+):
+    """Decide whether an MCP tool call may proceed. The platform never calls the MCP server."""
+
+    try:
+        return asyncio.run(authorize_mcp_call(session, actor, agent_id, body.tool, body.arguments))
     except ServiceError as exc:
         raise _http(exc) from exc
 
@@ -179,7 +209,7 @@ def get_approval(
 
 
 @router.post("/approvals/{request_id}/votes")
-async def post_vote(
+def post_vote(
     request_id: UUID,
     body: VoteBody,
     actor: Actor = Depends(require(TENANT_HITL_VOTE)),
@@ -187,7 +217,7 @@ async def post_vote(
 ):
     try:
         with platform_span("tenant.vote") as span:
-            request = await cast_vote(session, actor, request_id, body.decision)
+            request = asyncio.run(cast_vote(session, actor, request_id, body.decision))
             annotate(
                 span,
                 tenant_id=str(actor.tenant_id) if actor.tenant_id else None,

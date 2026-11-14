@@ -22,7 +22,20 @@ def get_engine() -> Engine:
     global _engine, _session_factory
     if _engine is None:
         settings = get_settings()
-        _engine = create_engine(settings.app_database_url, pool_pre_ping=True, future=True)
+        connect_args: dict[str, str] = {"application_name": "govagent-platform"}
+        if settings.db_statement_timeout_ms > 0:
+            # Not supported through PgBouncer in transaction mode; set the timeout to 0 there.
+            connect_args["options"] = f"-c statement_timeout={settings.db_statement_timeout_ms}"
+        _engine = create_engine(
+            settings.app_database_url,
+            pool_pre_ping=True,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_timeout=settings.db_pool_timeout_seconds,
+            pool_recycle=settings.db_pool_recycle_seconds,
+            connect_args=connect_args,
+            future=True,
+        )
         _session_factory = sessionmaker(bind=_engine, expire_on_commit=False, future=True)
     return _engine
 

@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from datetime import UTC, datetime
 
 from govagent.context import reset_fiscal_ledger, update_shared_spend
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 
 def opening_balances(session: Session) -> tuple[float, float]:
     all_time = session.execute(
         text("SELECT COALESCE(SUM(amount_usd), 0) FROM fiscal_ledger_entries")
     ).scalar_one()
-    start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     today = session.execute(
         text(
             "SELECT COALESCE(SUM(amount_usd), 0) FROM fiscal_ledger_entries "

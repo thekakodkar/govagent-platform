@@ -25,6 +25,12 @@ def _exec_sql(sql: str) -> None:
 
 
 def _password(env_name: str, default: str) -> str:
+    if os.environ.get("PLATFORM_ENVIRONMENT", "").strip().lower() == "production":
+        supplied = os.environ.get(env_name, "")
+        if not supplied or supplied == default:
+            raise RuntimeError(f"{env_name} must be set to a non-default value when PLATFORM_ENVIRONMENT=production")
+        if len(supplied) < 16:
+            raise RuntimeError(f"{env_name} must be at least 16 characters in production")
     raw = os.environ.get(env_name, default)
     if not raw or any(ch in raw for ch in " '\n\r\t\\"):
         raise RuntimeError(f"{env_name} must be a non-empty password without quotes or whitespace")
@@ -34,7 +40,6 @@ def _password(env_name: str, default: str) -> str:
 def upgrade() -> None:
     owner_password = _password("PLATFORM_OWNER_PASSWORD", "govagent_owner_local")
     app_password = _password("PLATFORM_APP_PASSWORD", "govagent_app_local")
-    op.execute("CREATE EXTENSION IF NOT EXISTS pgcrypto")
     op.execute(
         """
         DO $$

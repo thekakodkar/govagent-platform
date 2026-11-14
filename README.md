@@ -2,7 +2,7 @@
 
 Private enterprise control plane for tenants, identity, policy, runtime evaluation, and audit. It is not the `govagent` library on PyPI, and this package is not published there.
 
-The console and the API share one origin. The session cookie is `HttpOnly` and `SameSite=Lax` (`Secure` when `PLATFORM_ENVIRONMENT=production`). Nothing in the browser stores a bearer token.
+The console and the API share one origin. The session cookie is `HttpOnly` and `SameSite=Strict` (`Secure` in production), expires after 8 hours by default. Nothing in the browser stores a bearer token.
 
 ## Quickstart
 
@@ -64,7 +64,11 @@ Operators list and create tenants, provision the first `tenant_admin`, assign pl
 
 Tenant members draft and activate policy, register tools and agents, evaluate tasks, vote on HITL approvals, manage memberships, roles, voter weights, OIDC, and SCIM, and open the CFO overview, compliance dossier, audit log, and sinks.
 
-`dedicated_db` remains `422 dedicated_db_not_available`. Audit events and fiscal ledger rows are append-only for `govagent_app`.
+SCIM Users and Groups are served under `/tenant/v1/scim/v2`; groups sync onto tenant roles. Tenants share one database; `dedicated_schema` is the isolation upgrade and `dedicated_db` remains `422 dedicated_db_not_available`. Audit events and fiscal ledger rows are append-only for `govagent_app`.
+
+## Production
+
+See [docs/deploy.md](docs/deploy.md) (configuration, migrations, probes, backups), [docs/upgrade.md](docs/upgrade.md), [SECURITY.md](SECURITY.md), `docker-compose.prod.yml` and `deploy/helm/govagent-platform`. In `PLATFORM_ENVIRONMENT=production` the API refuses weak or example secrets. Smoke-test a running stack with `scripts/smoke.sh`.
 
 ## Tests
 
@@ -75,6 +79,8 @@ export PLATFORM_APP_DATABASE_URL="$PLATFORM_TEST_DATABASE_URL"
 export PLATFORM_SESSION_SECRET=test-session-secret
 export PLATFORM_LLM_PROVIDER=scripted
 poetry run pytest tests -v --tb=short
+poetry run ruff check govagent_platform tests migrations && poetry run mypy
+cd ui && npm run lint && npm run build
 ```
 
 Point `PLATFORM_TEST_DATABASE_URL` at `govagent_app`, not a superuser. The suite is skipped unless that variable is set.
@@ -83,7 +89,7 @@ Point `PLATFORM_TEST_DATABASE_URL` at `govagent_app`, not a superuser. The suite
 
 Alembic connects as the superuser in `PLATFORM_DATABASE_URL` and creates `govagent_owner` and `govagent_app` (`LOGIN`, `NOBYPASSRLS`, not superuser). The API and tests connect as `govagent_app`. Override `PLATFORM_OWNER_PASSWORD` and `PLATFORM_APP_PASSWORD` before the first migration when the local defaults are not acceptable.
 
-The image installs `govagent[enterprise]>=3.0.3,<3.2.0` from PyPI. This repository does not upload `govagent-platform` to PyPI.
+The image installs `govagent[enterprise]>=3.5.0,<4` from PyPI, pinned and hash-checked through `poetry.lock` (`python scripts/export_requirements.py` regenerates `requirements/`). This repository does not upload `govagent-platform` to PyPI.
 
 The public library is [GovAgent](https://github.com/thekakodkar/GovAgent).
 

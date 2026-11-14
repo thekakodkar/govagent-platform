@@ -1,21 +1,32 @@
 """ASGI factory. The UI is served from this origin when PLATFORM_UI_DIR is set.
 
-No CORS middleware is installed. Browsers use same-origin HttpOnly cookies.
+No CORS middleware is installed: browsers use same-origin cookies and a write
+from another origin is refused by the CSRF origin check. Add an origin to
+``PLATFORM_ALLOWED_ORIGINS`` only if a separate front end must call the API.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
 from govagent_platform import __version__
+from govagent_platform.api.health import router as health_router
+from govagent_platform.api.middleware import PlatformMiddleware
 from govagent_platform.api.platform_admin import router as platform_router
 from govagent_platform.api.runtime import router as runtime_router
 from govagent_platform.api.tenant_admin import router as tenant_router
 from govagent_platform.config import get_settings
+from govagent_platform.db import reset_engine
+from govagent_platform.observability import configure_logging, configure_tracing
+
+logger = logging.getLogger("govagent_platform")
 
 
 def _ui_dir() -> Path | None:
@@ -28,31 +39,64 @@ def _ui_dir() -> Path | None:
     return path
 
 
+_API_PREFIXES = ("platform/v1", "tenant/v1", "healthz", "readyz", "version", "metrics")
+
+
 def _ui_file(root: Path, full_path: str) -> Path | None:
     relative = full_path.strip("/")
-    if relative.startswith("platform/v1") or relative.startswith("tenant/v1"):
+    if any(relative == prefix or relative.startswith(prefix + "/") for prefix in _API_PREFIXES):
         return None
-    if ".." in Path(relative).parts:
-        return None
+    root_resolved = root.resolve()
+    for candidate in (root / relative, root / relative / "index.html", root / f"{relative}.html"):
+        resolved = candidate.resolve()
+        if (root_resolved in resolved.parents or resolved == root_resolved) and resolved.is_file():
+            return resolved
     if not relative:
-        candidate = root / "index.html"
-        return candidate if candidate.is_file() else None
-    direct = root / relative
-    if direct.is_file():
-        return direct
-    index = root / relative / "index.html"
-    if index.is_file():
-        return index
-    html = root / f"{relative}.html"
-    if html.is_file():
-        return html
+        return None
     fallback = root / "index.html"
     return fallback if fallback.is_file() else None
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    tracing = configure_tracing(__version__)
+    try:
+        from govagent import __version__ as library_version
+    except ImportError:  # pragma: no cover - the library is a hard dependency
+        library_version = "unknown"
+    logger.info(
+        "startup",
+        extra={
+            "platform_version": __version__,
+            "govagent_version": library_version,
+            "environment": settings.environment,
+            "otlp_tracing": tracing,
+            "docs": settings.enable_docs,
+            "metrics": settings.metrics_enabled,
+        },
+    )
+    yield
+    logger.info("shutdown: closing database pool")
+    reset_engine()
+
+
 def create_app() -> FastAPI:
-    get_settings(require_secret=True)
-    app = FastAPI(title="govagent-platform", version=__version__)
+    settings = get_settings(require_secret=True)
+    configure_logging(settings)
+    # The platform stores executions in its own tables. Keep the library from also
+    # appending every run to a JSONL file inside the container.
+    os.environ.setdefault("GOVAGENT_DISABLE_AUDIT_LOG", "1")
+    app = FastAPI(
+        title="govagent-platform",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if settings.enable_docs else None,
+        redoc_url="/redoc" if settings.enable_docs else None,
+        openapi_url="/openapi.json" if settings.enable_docs else None,
+    )
+    app.add_middleware(PlatformMiddleware, settings=settings)
+    app.include_router(health_router)
     app.include_router(platform_router)
     app.include_router(tenant_router)
     app.include_router(runtime_router)

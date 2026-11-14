@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -34,7 +34,7 @@ def assert_agent_capacity(session: Session, tenant_id: UUID) -> None:
 
 
 def month_spend_usd(session: Session) -> float:
-    start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     spent = session.execute(
         text(
             "SELECT COALESCE(SUM(amount_usd), 0) FROM fiscal_ledger_entries "

@@ -1,17 +1,17 @@
 """OIDC login that reuses identities and memberships.
 
 A provider whose ``client_secret_locator`` starts with ``stub://`` accepts the
-subject posted to the callback. Any other locator is refused. This process
-does not call a live identity provider.
+subject posted to the callback. That is a development stand-in for an identity
+provider: it lets whoever holds a state value claim any subject, so it is
+refused unless ``PLATFORM_ALLOW_STUB_OIDC`` is on (the default for ``local`` and
+``test``, never for ``production``). Any other locator is refused too, because
+this process does not call a live identity provider yet.
 """
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
 from typing import Any
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from govagent_platform.config import get_settings
 from govagent_platform.db import begin_authenticate
 from govagent_platform.domain.models import Identity, OidcProvider, Tenant, TenantMembership
 from govagent_platform.security.context import Actor
+from govagent_platform.security.sessions import SessionError, sign_payload, unsign_payload
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
 
@@ -32,20 +33,23 @@ def start_oidc(session: Session, issuer: str) -> dict[str, str]:
     if provider is None:
         raise ServiceError(404, "OIDC provider not found")
     state = _sign({"provider_id": str(provider.id), "nonce": str(uuid4())})
-    url = (
-        f"{provider.issuer.rstrip('/')}/authorize"
-        f"?client_id={provider.client_id}&state={state}&response_type=code"
-    )
+    query = urlencode({"client_id": provider.client_id, "state": state, "response_type": "code"})
+    url = f"{provider.issuer.rstrip('/')}/authorize?{query}"
     return {"authorization_url": url, "state": state}
 
 
 def finish_oidc(session: Session, *, state: str, subject: str) -> dict[str, str | None]:
     payload = _unsign(state)
-    provider = session.get(OidcProvider, UUID(payload["provider_id"]))
+    try:
+        provider = session.get(OidcProvider, UUID(str(payload["provider_id"])))
+    except ValueError as exc:
+        raise ServiceError(401, "Authentication required") from exc
     if provider is None:
         raise ServiceError(401, "Authentication required")
     if not provider.client_secret_locator.startswith("stub://"):
         raise ServiceError(501, "Live OIDC token exchange is not enabled")
+    if not get_settings().allow_stub_oidc:
+        raise ServiceError(403, "Stub OIDC providers are disabled in this environment")
     if not subject or not subject.strip():
         raise ServiceError(401, "Authentication required")
     identity = session.scalar(
@@ -131,6 +135,8 @@ def create_oidc_provider(
         raise ServiceError(422, "client_id is required")
     if not locator.startswith(_LOCATOR_SCHEMES):
         raise ServiceError(422, "client_secret_locator must be a stub://, secret://, or vault:// reference")
+    if locator.startswith("stub://") and not get_settings().allow_stub_oidc:
+        raise ServiceError(422, "stub:// providers are disabled in this environment")
     if actor.scope == "tenant":
         if actor.tenant_id is None or tenant_id != actor.tenant_id:
             raise ServiceError(403, "Tenant scope is required")
@@ -156,24 +162,17 @@ def create_oidc_provider(
     return row
 
 
+STATE_TTL_SECONDS = 600
+
+
 def _sign(payload: dict[str, Any]) -> str:
-    secret = get_settings().session_secret
-    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
-    signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return body.decode("ascii") + "." + signature
+    return sign_payload(payload, get_settings().session_secret, purpose="oidc-state", ttl_seconds=STATE_TTL_SECONDS)
 
 
 def _unsign(token: str) -> dict[str, Any]:
-    secret = get_settings().session_secret
-    if not token or "." not in token:
-        raise ServiceError(401, "Authentication required")
-    body, signature = token.rsplit(".", 1)
-    expected = hmac.new(secret.encode(), body.encode("ascii"), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
-        raise ServiceError(401, "Authentication required")
     try:
-        payload = json.loads(base64.urlsafe_b64decode(body.encode("ascii")))
-    except (ValueError, json.JSONDecodeError) as exc:
+        payload = unsign_payload(token, get_settings().session_secret, purpose="oidc-state")
+    except SessionError as exc:
         raise ServiceError(401, "Authentication required") from exc
     if "provider_id" not in payload:
         raise ServiceError(401, "Authentication required")

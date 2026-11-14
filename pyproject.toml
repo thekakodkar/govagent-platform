@@ -4,32 +4,87 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 name = "govagent-platform"
-version = "0.5.0"
+version = "0.6.0"
 description = "Enterprise control plane for tenants, identity, and audit. Not the govagent library published on PyPI."
 authors = ["Niraj Kakodkar <niraj.kakodkar@gmail.com>"]
 readme = "README.md"
+# Never publish this package to PyPI. It ships only as a private container image.
 classifiers = ["Private :: Do Not Upload"]
 packages = [{ include = "govagent_platform" }]
 
 [tool.poetry.dependencies]
-python = ">=3.10,<3.14"
-# 3.1.0 is the release on PyPI inside this range. The image installs the same pin.
-govagent = { version = ">=3.0.3,<3.2.0", extras = ["enterprise"] }
-fastapi = ">=0.100.0"
-uvicorn = ">=0.22.0"
+python = ">=3.11,<3.14"
+# 3.5 is the first release with a real execute(), Policy that reads registry_alignment
+# and oversight, the MCP gateway, the cloud clients and the compliance control mapping.
+govagent = { version = ">=3.5.0,<4.0.0", extras = ["enterprise"] }
+fastapi = ">=0.115.0"
+uvicorn = ">=0.30.0"
 sqlalchemy = ">=2.0.0"
 alembic = ">=1.13.0"
 psycopg = { version = ">=3.1.0", extras = ["binary"] }
 pydantic = ">=2.0.0"
 bcrypt = ">=4.0.0"
+prometheus-client = ">=0.20.0"
 opentelemetry-api = ">=1.15.0"
 opentelemetry-sdk = ">=1.15.0"
+opentelemetry-exporter-otlp-proto-http = ">=1.15.0"
+# Optional model clients (PLATFORM_LLM_PROVIDER=openai|azure_openai|anthropic) and MCP.
+openai = { version = ">=1.0.0", optional = true }
+anthropic = { version = ">=0.30.0", optional = true }
+mcp = { version = ">=1.0.0", optional = true }
+
+[tool.poetry.extras]
+openai = ["openai"]
+anthropic = ["anthropic"]
+mcp = ["mcp"]
+clouds = ["openai", "anthropic"]
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=7.0.0"
-pytest-asyncio = ">=0.21.0"
+pytest-asyncio = ">=0.23.0"
+pytest-cov = ">=5.0.0"
 httpx = ">=0.25.0"
+ruff = ">=0.8.0"
+mypy = ">=1.10.0"
+types-PyYAML = "*"
+pip-audit = ">=2.7.0"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["ui"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM"]
+ignore = [
+    "B008",   # FastAPI Depends(...) in argument defaults is the framework idiom
+    "S101",   # asserts are used for invariants and in tests
+    "S105",   # token-shaped strings are test fixtures and cookie names, not secrets
+    "S106",
+    "UP007",
+    "E501",   # the formatter-free codebase keeps some long SQL and message strings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "B011", "SIM117"]
+"migrations/*" = ["S608", "E501"]
+"govagent_platform/services/isolation.py" = ["S608"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+no_implicit_optional = true
+files = ["govagent_platform"]
+plugins = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["govagent_platform", "tests"]
+known-third-party = ["govagent"]

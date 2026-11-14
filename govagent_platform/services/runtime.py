@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 from uuid import UUID
 
@@ -19,6 +20,8 @@ from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
 from govagent_platform.services.quotas import month_spend_usd, plan_for_tenant
+
+logger = logging.getLogger("govagent_platform.runtime")
 
 
 async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: str) -> dict:
@@ -107,7 +110,11 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
         month_spend=spent,
         monthly_ceiling=ceiling,
     )
-    result = await runner.execute(task)
+    result = await runner.aexecute(task)
+    if result.trace_id and not exporter.exported:
+        # Fail closed: a run whose record could not be stored is not acknowledged.
+        logger.error("execution snapshot was not persisted trace_id=%s", result.trace_id)
+        raise ServiceError(503, "Execution record could not be stored")
     write_audit(
         session,
         actor=actor,
@@ -122,6 +129,11 @@ async def evaluate_agent(session: Session, actor: Actor, agent_id: UUID, task: s
         "status": result.status,
         "output": result.output,
         "approval_request_id": result.approval_request_id,
+        "selected_model": result.selected_model,
+        "total_tokens": result.total_tokens,
+        "cost_usd": result.cost_usd,
+        "guards_evaluated": result.guards_evaluated,
+        "block_reason": result.block_reason,
     }
 
 
