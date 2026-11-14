@@ -8,14 +8,17 @@ export default function CompliancePage() {
   const [dossier, setDossier] = useState(null);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState("");
+  const [locked, setLocked] = useState("");
 
   useEffect(() => {
-    Promise.all([api("/tenant/v1/compliance/export"), api("/tenant/v1/audit-events")])
-      .then(([pack, audit]) => {
-        setDossier(pack);
-        setEvents(audit);
-      })
-      .catch((exc) => setError(exc.message));
+    api("/tenant/v1/audit-events").then(setEvents).catch((exc) => setError(exc.message));
+    api("/tenant/v1/compliance/export")
+      .then(setDossier)
+      .catch((exc) => {
+        // 402 means the tier does not include audit export; say so instead of showing a failure.
+        if (exc.status === 402) setLocked(exc.message);
+        else setError(exc.message);
+      });
   }, []);
 
   function download() {
@@ -35,6 +38,7 @@ export default function CompliancePage() {
         <p className="lede">The dossier is built from this tenant&apos;s stored rows. Download it for an auditor, then read the tenant audit log beside it.</p>
       </div>
       <Banner tone="error">{error}</Banner>
+      <Banner>{locked}</Banner>
       {dossier ? (
         <section className="card" data-testid="mapped-controls">
           <h2>Mapped controls</h2>
@@ -48,11 +52,20 @@ export default function CompliancePage() {
           </div>
         </section>
       ) : null}
+      {dossier?.policy_packs?.packs?.length ? (
+        <section className="card" data-testid="pack-evidence">
+          <h2>Policy pack evidence</h2>
+          <p className="lede">{dossier.policy_packs.disclaimer}</p>
+          <div className="button-row">
+            {dossier.policy_packs.packs.map((pack) => <Badge key={pack.pack_id} value={pack.pack_id} />)}
+          </div>
+        </section>
+      ) : null}
       <section className="card">
         <div className="button-row">
           <button className="btn" data-testid="download-dossier" type="button" onClick={download} disabled={!dossier}>Download JSON</button>
         </div>
-        {dossier ? <JsonBlock value={dossier} /> : <p className="loading">Building the dossier…</p>}
+        {dossier ? <JsonBlock value={dossier} /> : locked ? null : <p className="loading">Building the dossier…</p>}
       </section>
       <section className="card">
         <h2>Audit log</h2>

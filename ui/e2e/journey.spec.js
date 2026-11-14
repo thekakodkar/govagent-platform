@@ -29,6 +29,7 @@ test("operator provisions a tenant and the admin governs a run", async ({ page }
 
   await page.getByTestId("tenant-slug").fill(slug);
   await page.getByTestId("tenant-name").fill("Journey Tenant");
+  await page.getByLabel("Plan").selectOption({ label: "business" });
   await page.getByTestId("tenant-create").click();
   await expect(page.getByRole("cell", { name: slug })).toBeVisible();
 
@@ -96,4 +97,11 @@ test("operator provisions a tenant and the admin governs a run", async ({ page }
   await expect(page.getByTestId("download-dossier")).toBeEnabled();
   await expect(page.getByTestId("mapped-controls")).toContainText("not a certification");
   await expect(page.getByTestId("mapped-controls")).toContainText("EU-AI-ACT-ART-14");
+
+  await page.getByRole("link", { name: "Policy packs" }).click();
+  await expect(page.getByTestId("packs-disclaimer")).toContainText("not a certification");
+  await page.getByTestId("toggle-transparency").click();
+  await expect(page.getByTestId("evidence-transparency")).toBeVisible();
+  await page.getByRole("link", { name: "Plan and billing" }).click();
+  await expect(page.getByTestId("billing-tier")).toHaveText("Business");
 });

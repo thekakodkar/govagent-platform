@@ -13,6 +13,7 @@ export default function IdentityPage() {
   const [groups, setGroups] = useState([]);
   const [scimUsers, setScimUsers] = useState([]);
   const [error, setError] = useState("");
+  const [scimLocked, setScimLocked] = useState("");
   const [invite, setInvite] = useState({ email: "", display_name: "", password: "", role_code: "tenant_auditor" });
   const [assignment, setAssignment] = useState({ identity_id: "", hitl_role: "Director" });
   const [provider, setProvider] = useState({ issuer: "https://idp.example", client_id: "tenant-ui", client_secret_locator: "stub://tenant" });
@@ -20,14 +21,20 @@ export default function IdentityPage() {
   const [groupName, setGroupName] = useState("");
 
   async function load() {
+    // SCIM is an Enterprise feature: a 402 means "not in your tier", not a failed page.
+    const optional = (path) => api(path).catch((exc) => {
+      if (exc.status === 402) return { locked: exc.message };
+      throw exc;
+    });
     const [memberRows, roleRows, hitlBody, providerRows, userBody, groupBody] = await Promise.all([
       api("/tenant/v1/members"),
       api("/tenant/v1/roles"),
       api("/tenant/v1/hitl-assignments"),
       api("/tenant/v1/oidc-providers"),
-      api("/tenant/v1/scim/v2/Users"),
-      api("/tenant/v1/scim/v2/Groups"),
+      optional("/tenant/v1/scim/v2/Users"),
+      optional("/tenant/v1/scim/v2/Groups"),
     ]);
+    setScimLocked(userBody.locked || "");
     setMembers(memberRows);
     setRoles(roleRows);
     setHitl(hitlBody);
@@ -132,6 +139,7 @@ export default function IdentityPage() {
         </form>
         <div className="card">
           <h2>SCIM</h2>
+          {scimLocked ? <p className="lede" data-testid="scim-locked">{scimLocked}</p> : <>
           <form onSubmit={(event) => {
             event.preventDefault();
             run(() => api("/tenant/v1/scim/v2/Users", { method: "POST", body: JSON.stringify(scimUser) }), "SCIM user created");
@@ -156,6 +164,7 @@ export default function IdentityPage() {
             <button className="btn" type="submit">Create group</button>
           </form>
           <ul>{groups.map((group) => <li key={group.id}>{group.displayName}</li>)}</ul>
+          </>}
         </div>
       </section>
       {node()}

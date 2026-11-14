@@ -13,6 +13,7 @@ export function useSession() {
 const PLATFORM_NAV = [
   ["Tenants", "/platform/"],
   ["Plans", "/platform/plans/"],
+  ["Licenses", "/platform/licenses/"],
   ["Global policies", "/platform/policies/"],
   ["Operations", "/platform/operations/"],
 ];
@@ -26,6 +27,8 @@ const TENANT_NAV = [
   ["Identity", "/tenant/identity/"],
   ["Financials", "/tenant/financials/"],
   ["Compliance", "/tenant/compliance/"],
+  ["Policy packs", "/tenant/packs/"],
+  ["Plan and billing", "/tenant/billing/"],
   ["Sinks", "/tenant/sinks/"],
 ];
 
