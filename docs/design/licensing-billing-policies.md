@@ -40,7 +40,7 @@ documentation evidence), **GDPR overlay** (redaction, retention, PII event count
   platform-defined ids (`EU-AI-ACT-ART-5`, `-ART-50`, `EU-AI-ACT-GPAI`, `GDPR-OVERLAY`) marked
   `source: platform` in the export. Proposal: contribute them upstream.
 * **Evidence is automatic.** The dossier gets a `policy_packs` section: for every enabled pack its version,
-  enabled date, controls, `residual_gaps`, and counts computed from rows that already exist
+  enabled date, controls, `residual_gaps`, and counts since the pack was enabled, computed from rows that already exist
   (`execution_snapshots`, `approval_requests`, `audit_events`). Nothing is collected twice.
 * Enterprise tenants may add **custom packs** (same schema, stored per tenant in `custom_policy_packs`).
 
@@ -93,7 +93,7 @@ Cloud tenants have no token to manage: their `licenses` row (tier, seats, status
 
 Tiers live in code (`licensing/tiers.py`) and map to the existing `plans` rows (`starter`, `business`,
 `enterprise`; the old `community` plan behaves as Starter). A feature gate is one dependency,
-`require_feature("scim")`, returning `402 feature_not_in_tier` with the tier that unlocks it.
+`require_feature("scim")`, returning `402` with a message and an `X-Required-Tier` header naming the tier that unlocks it.
 
 | | Starter | Business | Enterprise |
 | --- | --- | --- | --- |
@@ -106,8 +106,10 @@ Tiers live in code (`licensing/tiers.py`) and map to the existing `plans` rows (
 | Self-hosted install | no | no | yes |
 | Priority support | no | no | yes |
 
-Effective tier = min(tenant plan, install license cap, billing state). A tenant whose subscription is not
-`active` or `trialing` falls back to Starter limits; data is never deleted.
+Effective tier = min(tenant plan, license row, install license cap). A tenant whose subscription is `active`,
+`trialing` or `past_due` keeps its tier (Stripe retries the card and sends a cancellation event if it gives up).
+A `canceled`, `revoked` or expired license falls back to Starter limits; data is never deleted. Downgrades
+keep enabled-pack rows but stop enforcing packs the new tier does not include.
 
 ## 5. Roles
 
@@ -119,6 +121,10 @@ Four roles, mapped onto what exists (system roles and permissions, SCIM groups k
 | Org admin | `tenant_admin` | tenant | users, policies, packs, billing for their tenant, reports |
 | Member | `tenant_member` (new) | tenant | evaluate, vote when assigned a HITL role |
 | Auditor | `tenant_auditor` | tenant | read-only: audit, evidence, packs, policies |
+
+The platform admin manages tenants and tiers (`/platform/v1/tenants/{id}/tier`), self-hosted licenses
+(`/platform/v1/licenses/...`) and lists each organisation's admins. The first org admin is provisioned by the
+platform; it can also be re-provisioned when no admin is able to sign in. After that org admins grant roles themselves.
 
 New permissions are additive migrations: `tenant.packs.write`, `tenant.billing.manage`,
 `tenant.evidence.read`, `platform.licenses.write`.

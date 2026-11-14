@@ -50,6 +50,17 @@ supplied subject) is unavailable in production. OIDC client secrets are stored a
 executes tenant tool code. The tool allow-list, the per-transaction cap, fiscal ceilings and
 human approvals for high-risk tools are enforced before any decision of `allowed`.
 
+**Licensing and billing.** Licenses are compact JWS tokens signed with Ed25519; verification accepts only
+`EdDSA` (no `none`, no HMAC downgrade) against public keys shipped in the image or set by the operator, and
+never fetches keys over the network. The signing key exists only in the cloud registry. Stripe runs in test
+mode only: a key that is not `sk_test_`/`rk_test_` stops startup, secrets are read from the environment and are
+excluded from `repr` and logs. The webhook has no session; it verifies `Stripe-Signature` (HMAC-SHA256,
+constant-time, 5 minute window), deduplicates by event id, and changes entitlements only after that check.
+The license check-in sends four fields (license id, install id, version, seat count) and accepts nothing else;
+no prompts, tenants, users or audit rows leave a self-hosted install. License failures degrade to Starter limits
+and never remove access to audit data. Feature gates answer 402 on the server; hiding a button is only courtesy.
+The platform aids compliance work; packs and evidence are not a certification or legal advice.
+
 **Container.** Non-root (uid 10001), no compilers or `pip` in the final image, read-only root
 filesystem supported, all capabilities droppable, model files baked in (no network at runtime),
 hash-verified dependency installation, pinned base images, healthcheck, OCI labels.
@@ -63,7 +74,7 @@ Registry package with provenance. The project is never published to PyPI.
 
 ## Known limitations
 
-See "Remaining gaps" in the release notes of the version you run. At 0.6.0: live OIDC code exchange
+See "Remaining gaps" in the release notes of the version you run. At 0.7.0: live OIDC code exchange
 is not implemented (only the disabled-in-production stub); SCIM requires a cookie session rather
 than a bearer token; the login rate limiter is per process, so use ingress limits with several
 replicas; sessions are stateless (revocation is by identity status or by rotating

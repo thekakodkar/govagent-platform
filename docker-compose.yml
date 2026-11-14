@@ -31,8 +31,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        VERSION: "0.6.0"
-    image: govagent-platform:0.6.0
+        VERSION: "0.7.0"
+    image: govagent-platform:0.7.0
     ports:
       - "127.0.0.1:8070:8070"
     environment:

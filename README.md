@@ -66,6 +66,15 @@ Tenant members draft and activate policy, register tools and agents, evaluate ta
 
 SCIM Users and Groups are served under `/tenant/v1/scim/v2`; groups sync onto tenant roles. Tenants share one database; `dedicated_schema` is the isolation upgrade and `dedicated_db` remains `422 dedicated_db_not_available`. Audit events and fiscal ledger rows are append-only for `govagent_app`.
 
+## Packs, tiers and billing
+
+Tenant admins switch EU AI Act policy packs on per organisation (Policy packs page) and see the evidence each
+one collects; packs and evidence support your compliance work and are not a certification. Features are gated by
+tier (Starter, Business, Enterprise). Cloud tenants pay through Stripe Checkout (test mode only) and operators can
+set tiers by hand. The same image runs self-hosted with a signed license that is verified offline and checked in
+once a day with four fields. See [docs/design/licensing-billing-policies.md](docs/design/licensing-billing-policies.md)
+and the licensing variables in [docs/deploy.md](docs/deploy.md).
+
 ## Production
 
 See [docs/deploy.md](docs/deploy.md) (configuration, migrations, probes, backups), [docs/upgrade.md](docs/upgrade.md), [SECURITY.md](SECURITY.md), `docker-compose.prod.yml` and `deploy/helm/govagent-platform`. In `PLATFORM_ENVIRONMENT=production` the API refuses weak or example secrets. Smoke-test a running stack with `scripts/smoke.sh`.

@@ -41,7 +41,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: {{ $.Values.existingSecret }}, key: {{ $key }} }
             {{- end }}
-            {{- range $key := list "PLATFORM_BOOTSTRAP_EMAIL" "PLATFORM_BOOTSTRAP_PASSWORD" "PLATFORM_METRICS_TOKEN" "OPENAI_API_KEY" "AZURE_OPENAI_API_KEY" "ANTHROPIC_API_KEY" }}
+            {{- range $key := list "PLATFORM_BOOTSTRAP_EMAIL" "PLATFORM_BOOTSTRAP_PASSWORD" "PLATFORM_METRICS_TOKEN" "OPENAI_API_KEY" "AZURE_OPENAI_API_KEY" "ANTHROPIC_API_KEY" "STRIPE_SECRET_KEY" "STRIPE_WEBHOOK_SECRET" "PLATFORM_LICENSE_SIGNING_KEY" "PLATFORM_LICENSE_KEY" }}
             - name: {{ $key }}
               valueFrom:
                 secretKeyRef: { name: {{ $.Values.existingSecret }}, key: {{ $key }}, optional: true }

@@ -9,7 +9,7 @@
 #            the spaCy model Presidio needs and the sentence-transformer the SemanticGuard needs
 #   runtime  non-root, no compilers or pip, read-only-root-filesystem friendly, offline model cache
 #
-# Build:  docker build --build-arg VERSION=0.6.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.6.0 .
+# Build:  docker build --build-arg VERSION=0.7.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.7.0 .
 
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim

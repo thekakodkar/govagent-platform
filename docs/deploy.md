@@ -6,10 +6,10 @@ registry (the release workflow pushes tagged builds to this repository's private
 run it with a migration step that is separate from the API.
 
 ```
-docker build --build-arg VERSION=0.6.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.6.0 .
+docker build --build-arg VERSION=0.7.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.7.0 .
 ```
 
-Always deploy a versioned tag (`0.6.0`) or a digest, never `latest`.
+Always deploy a versioned tag (`0.7.0`) or a digest, never `latest`.
 
 ## 1. Prerequisites
 
@@ -49,6 +49,27 @@ Generate every secret: `python -c "import secrets; print(secrets.token_urlsafe(4
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED` | API | Standard OpenTelemetry variables; tracing is off without an endpoint. |
 | `PLATFORM_DATA_DIR` | API | Writable scratch directory (default `/var/lib/govagent-platform` in the image). |
 
+### Licensing, tiers and billing
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `PLATFORM_DEPLOYMENT` | API | `cloud` (default, the registry) or `self_hosted`. |
+| `PLATFORM_LICENSE_SIGNING_KEY` | cloud registry only | Ed25519 private key (PEM, `\n` escapes allowed). Create with `python -m govagent_platform.cli license-keygen --private-out key.pem`. Never on a self-hosted install, never in git. |
+| `PLATFORM_LICENSE_PUBLIC_KEYS` | all | Extra trusted public keys (PEM). The shipped key list is `govagent_platform/licensing/public_keys.json`; commit the public half of your key there so installs verify offline. |
+| `PLATFORM_LICENSE_KEY` | self-hosted | The signed license token (or `PUT /platform/v1/install-license`). |
+| `PLATFORM_LICENSE_SERVER_URL` | self-hosted | Registry base URL for the daily check-in. Empty means no check-in (offline; the license still verifies until it expires plus grace). |
+| `PLATFORM_LICENSE_GRACE_DAYS`, `PLATFORM_LICENSE_CHECKIN_HOURS` | all | Default 14 days, 24 hours. After grace the install runs on Starter limits; it never locks out audit access. |
+| `STRIPE_SECRET_KEY` | cloud registry | Test mode only: `sk_test_` or `rk_test_`, anything else is refused at startup. |
+| `STRIPE_WEBHOOK_SECRET` | cloud registry | `whsec_...` of the webhook endpoint `https://<host>/billing/v1/stripe/webhook`. |
+| `STRIPE_PRICE_<TIER>_<MONTH\|YEAR>` | cloud registry | Price ids, for example `STRIPE_PRICE_BUSINESS_MONTH=price_...`. Tiers: `BUSINESS`, `ENTERPRISE` (and `STARTER` if you sell it). |
+| `PLATFORM_PUBLIC_BASE_URL` | cloud registry | Public https origin, used for the Checkout and Portal return links. |
+
+Stripe setup (test mode): create a product per tier with monthly and yearly prices, turn on Stripe Tax and
+the Customer Portal, add the webhook endpoint with the events `checkout.session.completed`,
+`customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` and
+`invoice.payment_failed`. A self-hosted install only needs the license variables and outbound HTTPS to the
+registry (four fields: license id, install id, version, seat count). No customer AI data leaves it.
+
 The library's own JSONL audit file is disabled (`GOVAGENT_DISABLE_AUDIT_LOG=1` in the image). The
 platform writes its audit trail to the `audit_events` table instead.
 
@@ -72,7 +93,7 @@ Supply secrets as an existing Secret (`existingSecret`), not in values.
 
 ```
 helm upgrade --install govagent-platform deploy/helm/govagent-platform \
-  --set image.repository=ghcr.io/thekakodkar/govagent-platform --set image.tag=0.6.0 \
+  --set image.repository=ghcr.io/thekakodkar/govagent-platform --set image.tag=0.7.0 \
   --set existingSecret=govagent-platform-secrets
 ```
 

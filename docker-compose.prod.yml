@@ -27,10 +27,23 @@ x-api-env: &api-env
   AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
   AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
   PLATFORM_LLM_MODEL: ${PLATFORM_LLM_MODEL:-}
+  # Licensing and billing (all optional; see docs/deploy.md)
+  PLATFORM_DEPLOYMENT: ${PLATFORM_DEPLOYMENT:-cloud}
+  PLATFORM_LICENSE_KEY: ${PLATFORM_LICENSE_KEY:-}
+  PLATFORM_LICENSE_SERVER_URL: ${PLATFORM_LICENSE_SERVER_URL:-}
+  PLATFORM_LICENSE_PUBLIC_KEYS: ${PLATFORM_LICENSE_PUBLIC_KEYS:-}
+  PLATFORM_LICENSE_SIGNING_KEY: ${PLATFORM_LICENSE_SIGNING_KEY:-}
+  PLATFORM_PUBLIC_BASE_URL: ${PLATFORM_PUBLIC_BASE_URL:-}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_PRICE_BUSINESS_MONTH: ${STRIPE_PRICE_BUSINESS_MONTH:-}
+  STRIPE_PRICE_BUSINESS_YEAR: ${STRIPE_PRICE_BUSINESS_YEAR:-}
+  STRIPE_PRICE_ENTERPRISE_MONTH: ${STRIPE_PRICE_ENTERPRISE_MONTH:-}
+  STRIPE_PRICE_ENTERPRISE_YEAR: ${STRIPE_PRICE_ENTERPRISE_YEAR:-}
 
 services:
   migrate:
-    image: ${PLATFORM_IMAGE:-govagent-platform:0.6.0}
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.7.0}
     command: ["migrate"]
     restart: "no"
     environment:
@@ -44,7 +57,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   platform-api:
-    image: ${PLATFORM_IMAGE:-govagent-platform:0.6.0}
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.7.0}
     depends_on:
       migrate:
         condition: service_completed_successfully

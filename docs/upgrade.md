@@ -1,5 +1,44 @@
 # Upgrade guide
 
+## 0.6.0 to 0.7.0
+
+0.7.0 adds EU AI Act policy packs, signed licenses (cloud or self-hosted), Stripe billing, tiers and the
+member role. One additive migration, `20261115_0009`: new tables (`licenses`, `billing_events`,
+`tenant_policy_packs`, `custom_policy_packs`, `install_license`), the `starter`/`business`/`enterprise` plans,
+the `tenant_member` role and new permissions. `audit_events` and `fiscal_ledger_entries` are not touched.
+Design: `docs/design/licensing-billing-policies.md`.
+
+### Behavior changes you must plan for
+
+| Area | 0.6.0 | 0.7.0 |
+| --- | --- | --- |
+| Feature access | Everything available to every tenant | Gated by tier. The old `community` plan behaves as **Starter**: no SSO provider creation, no audit/evidence export, no SCIM, 5 seats, only the Art. 5 pack. Gated calls return **402** with `X-Required-Tier`. |
+| Keeping what you had | n/a | Before upgrading, move tenants that use SSO, SCIM or exports to a higher plan (Platform, Plans, or `POST /platform/v1/tenants/{id}/tier`). Nothing is deleted; existing OIDC providers and SCIM data stay. |
+| Seats | Unlimited | Active memberships count; at the limit, new members and SCIM users get 402. |
+| Retention and quotas | `community` plan | Unchanged for `community`; the new plans carry their own retention and ceilings. |
+| Evidence export | Mapped controls | Adds `policy_packs` and `export_sha256`. |
+| Evaluate response | as 0.6.0 | Adds `ai_disclosure` when the Transparency pack is on; blocked runs from a pack have `block_reason` starting `PACK:<id>:`. |
+| Provisioning the first org admin | Refused if an admin ever existed | Refused only while an active admin exists, so a locked-out organisation can be recovered. |
+
+### New settings
+
+`PLATFORM_DEPLOYMENT`, `PLATFORM_LICENSE_SIGNING_KEY`, `PLATFORM_LICENSE_PUBLIC_KEYS`, `PLATFORM_LICENSE_KEY`,
+`PLATFORM_LICENSE_SERVER_URL`, `PLATFORM_LICENSE_GRACE_DAYS`, `PLATFORM_LICENSE_CHECKIN_HOURS`,
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_<TIER>_<MONTH|YEAR>`, `PLATFORM_PUBLIC_BASE_URL`.
+All optional; without them the platform behaves as a single deployment with no billing. See docs/deploy.md.
+
+### Steps
+
+1. Back up the database and decide each tenant's tier (see above).
+2. Build or pull `govagent-platform:0.7.0`; run the migrate job; roll the API.
+3. Check `/readyz`, `/version` (platform 0.7.0) and the Plan and billing page.
+4. To sell plans: generate the license key pair (`cli license-keygen`), commit the public key to
+   `govagent_platform/licensing/public_keys.json`, set the Stripe test variables and add the webhook endpoint.
+
+### Rollback
+
+The migration is additive and harmless to 0.6.0. Redeploy the 0.6.0 image; the new tables are ignored.
+
 ## 0.5.0 to 0.6.0
 
 0.6.0 aligns the platform with govagent 3.5.0 and hardens it for production. The database changes

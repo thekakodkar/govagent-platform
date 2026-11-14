@@ -1,5 +1,29 @@
 # govagent-platform changelog
 
+## 0.7.0
+
+EU AI Act policy packs, licensing, billing, tiers and roles. Design: `docs/design/licensing-billing-policies.md`. Upgrade notes: `docs/upgrade.md`.
+
+### Policy packs
+- Five built-in packs, one switch each per tenant: Prohibited practices (Art. 5, Starter), High-risk controls (Art. 9-15), Transparency (Art. 50), GPAI obligations, GDPR overlay (Business). Enterprise tenants can add custom packs with the same schema.
+- Packs only tighten: keyword blocks (status `blocked`, reason `PACK:<id>:<category>`), forced approval for chosen risk levels, extra privacy entities, an AI disclosure on responses.
+- Evidence is collected from existing rows (executions, approvals) since the pack was enabled, shown in the console and added to the compliance dossier (`policy_packs`, `export_sha256`) with a not-a-certification disclaimer and each pack's residual gaps.
+
+### Licensing and hybrid install
+- One image, `PLATFORM_DEPLOYMENT=cloud|self_hosted`. Licenses are Ed25519-signed JWS tokens issued by the cloud registry; self-hosted installs verify them offline, check in daily with four fields, and fall back to Starter limits (never a lockout) after the grace period or on revocation.
+- Platform admin: set a tenant's tier, issue/revoke self-hosted licenses, list organisation admins, recover an organisation with no active admin. CLI: `license-keygen`, `license-checkin`.
+
+### Billing and tiers
+- Stripe Checkout and Customer Portal (monthly/yearly, Stripe Tax for VAT), test mode only. The webhook verifies the signature, is idempotent and updates the tier; `past_due` keeps the tier while Stripe retries.
+- Starter, Business and Enterprise with server-side feature gates (402 + `X-Required-Tier`) for SSO, audit export, SCIM, packs and custom packs, plus seat limits.
+- New role `tenant_member`; the auditor is read-only (audit, evidence, packs). New permissions `tenant.packs.write`, `tenant.billing.manage`, `tenant.evidence.read`, `platform.licenses.write`.
+
+### Console
+- Policy packs page, Plan and billing page, Licenses page for operators.
+
+### Migration
+- `20261115_0009`, additive. Tenants on the old `community` plan behave as Starter.
+
 ## 0.6.0
 
 Aligned with govagent 3.5.0 and hardened for production. Upgrade notes: `docs/upgrade.md`.
