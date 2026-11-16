@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from govagent_platform.domain.models import (
+    AuditEvent,
     Identity,
     MembershipRole,
     Role,
@@ -72,6 +73,34 @@ def create_identity(
     return identity
 
 
+_PROVENANCE_ACTIONS = ("identity.create", "scim.user.create")
+
+
+def identity_is_managed_by_tenant(session: Session, tenant_id: UUID, identity_id: UUID) -> bool:
+    """True when this tenant created the identity or already has a membership row for it.
+
+    Identities are global (they carry no tenant id and no row-level security), so a tenant admin
+    who learns another organisation's user id or email must not be able to enrol that person.
+    Doing so would hand the foreign account to the attacker's tenant and, because password login
+    accepts one membership only, lock the real owner out. Provenance comes from this tenant's own
+    audit trail, which row-level security already scopes to the tenant.
+    """
+
+    if session.get(TenantMembership, (tenant_id, identity_id)) is not None:
+        return True
+    created = session.scalar(
+        select(AuditEvent.id)
+        .where(
+            AuditEvent.tenant_id == tenant_id,
+            AuditEvent.action.in_(_PROVENANCE_ACTIONS),
+            AuditEvent.target_type == "identity",
+            AuditEvent.target_id == str(identity_id),
+        )
+        .limit(1)
+    )
+    return created is not None
+
+
 def _seat(session: Session, tenant_id: UUID) -> None:
     try:
         assert_seat_available(session, tenant_id)
@@ -88,7 +117,7 @@ def create_membership(
     if actor.tenant_id is None:
         raise MembershipServiceError(403, "Tenant scope is required")
     identity = session.get(Identity, identity_id)
-    if identity is None:
+    if identity is None or not identity_is_managed_by_tenant(session, actor.tenant_id, identity_id):
         raise MembershipServiceError(404, "Identity not found")
     _seat(session, actor.tenant_id)
     membership = TenantMembership(

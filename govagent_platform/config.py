@@ -23,6 +23,7 @@ class SettingsError(RuntimeError):
 
 PRODUCTION = "production"
 LOCAL_ENVIRONMENTS = frozenset({"local", "test", "development", "dev"})
+PRODUCTION_ALIASES = frozenset({"prod", "prd", "live", "release"})
 
 # Values that ship in docker-compose.yml, the README or the tests. They are fine
 # on a laptop and must never reach a shared deployment.
@@ -165,6 +166,10 @@ def validate_production(settings: Settings, *, bootstrap_password: str = "") -> 
         problems.append("PLATFORM_ALLOW_STUB_OIDC must be false in production")
     if settings.stripe_secret_key and not settings.stripe_secret_key.startswith(("sk_test_", "rk_test_")):
         problems.append("STRIPE_SECRET_KEY must be a Stripe test-mode key (sk_test_ or rk_test_)")
+    if settings.stripe_secret_key and not settings.public_base_url.startswith("https://"):
+        problems.append("PLATFORM_PUBLIC_BASE_URL must be an https URL when Stripe is configured")
+    if settings.license_server_url and not settings.license_server_url.startswith("https://"):
+        problems.append("PLATFORM_LICENSE_SERVER_URL must be an https URL")
     if settings.metrics_enabled and not settings.metrics_token:
         problems.append("PLATFORM_METRICS_TOKEN is required when metrics are enabled")
     if problems:
@@ -186,6 +191,10 @@ def get_settings(*, require_secret: bool = True) -> Settings:
     app_database_url = os.environ.get("PLATFORM_APP_DATABASE_URL", "").strip()
     session_secret = os.environ.get("PLATFORM_SESSION_SECRET", "").strip()
     environment = (os.environ.get("PLATFORM_ENVIRONMENT", "local").strip() or "local").lower()
+    if environment in PRODUCTION_ALIASES:
+        # "prod" or "live" would silently skip every production check and leave docs and
+        # non-secure cookies on, so refuse the spelling instead of guessing.
+        raise SettingsError(f"PLATFORM_ENVIRONMENT={environment!r} is not recognised; use 'production'")
 
     # PLATFORM_DATABASE_URL is the owner/superuser URL that only migrations use. The API runs
     # with the restricted application role alone, so it is optional here.

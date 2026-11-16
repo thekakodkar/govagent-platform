@@ -24,8 +24,10 @@ offered.
 archives execution snapshots and leaves audit and ledger rows alone.
 
 **Authentication.** Passwords are hashed with bcrypt; login does a dummy hash for unknown users so
-timing does not reveal accounts, and failed sign-ins are rate limited per client address and per
-account (`PLATFORM_LOGIN_RATE_LIMIT` failures in `PLATFORM_LOGIN_RATE_WINDOW_SECONDS`, then 429 with `Retry-After`). Sessions are HMAC-signed,
+timing does not reveal accounts, and failed sign-ins are rate limited per client address and per client-address-plus-account pair
+(`PLATFORM_LOGIN_RATE_LIMIT` failures in `PLATFORM_LOGIN_RATE_WINDOW_SECONDS`, then 429 with `Retry-After`).
+The counters live in each process, so with N replicas the effective limit is N times higher and a
+spread-out guessing attack is not throttled; also rate limit `POST /platform/v1/session` at the ingress. Sessions are HMAC-signed,
 expire (`PLATFORM_SESSION_TTL_SECONDS`, default 8 h), live in an `HttpOnly`, `SameSite=Strict`,
 `Secure` (production) cookie, and are re-checked against the identity status on every request, so
 disabling an account ends its sessions immediately. Nothing in the browser stores a token.
@@ -45,6 +47,11 @@ provider enabled, or `PLATFORM_COOKIE_SECURE=false`. The stub OIDC sign-in (whic
 supplied subject) is unavailable in production. OIDC client secrets are stored as locators
 (`secret://`, `vault://`), never as values. The API container needs only the restricted
 `govagent_app` URL; the owner credentials belong to the one-shot migration job.
+
+**Tenant boundary for people.** Identities are global, so enrolling one in a tenant is restricted to
+accounts that tenant created itself (the tenant's own audit trail is the proof). A tenant admin cannot
+enrol another organisation's user by id, email or SCIM, and cannot change members of a shared system role
+through SCIM without `tenant.roles.write`.
 
 **Runtime authority.** The control plane authorizes tool calls and records the decision; it never
 executes tenant tool code. The tool allow-list, the per-transaction cap, fiscal ceilings and

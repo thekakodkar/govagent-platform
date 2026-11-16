@@ -98,12 +98,18 @@ def _provider_payload(row: OidcProvider) -> dict[str, Any]:
     }
 
 
+def _public_payload(row: OidcProvider) -> dict[str, Any]:
+    """What an unauthenticated visitor sees: no tenant id, no client id, no locator."""
+
+    return {"id": str(row.id), "issuer": row.issuer, "stub": row.client_secret_locator.startswith("stub://")}
+
+
 def list_sign_in_providers(session: Session) -> list[dict[str, Any]]:
-    """Issuers a signed-out browser may offer. Locators stay in the database."""
+    """Issuers a signed-out browser may offer. Tenant ids, client ids and locators stay in the database."""
 
     begin_authenticate(session)
     rows = session.scalars(select(OidcProvider).order_by(OidcProvider.issuer)).all()
-    return [_provider_payload(row) for row in rows]
+    return [_public_payload(row) for row in rows]
 
 
 def list_tenant_providers(session: Session, actor: Actor) -> list[dict[str, Any]]:
@@ -131,6 +137,8 @@ def create_oidc_provider(
     locator = client_secret_locator.strip()
     if not cleaned_issuer.startswith(("https://", "http://localhost", "http://127.0.0.1")):
         raise ServiceError(422, "Issuer must be an https URL")
+    if get_settings().is_production and not cleaned_issuer.startswith("https://"):
+        raise ServiceError(422, "Issuer must be an https URL in production")
     if not cleaned_client:
         raise ServiceError(422, "client_id is required")
     if not locator.startswith(_LOCATOR_SCHEMES):

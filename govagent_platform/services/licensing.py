@@ -267,10 +267,22 @@ def store_install_token(session: Session, token: str) -> EffectiveLicense:
     except jws.TokenError as exc:
         raise ServiceError(422, f"License token rejected: {exc}") from exc
     row = ensure_install_row(session)
+    # Re-installing a token the registry already issued must not undo a revocation or reset the
+    # check-in clock. Only a different license, or a token issued later than the stored one (an
+    # offline renewal), counts as fresh evidence from the registry.
+    fresh = True
+    if row.token and row.license_id == claims.license_id:
+        try:
+            previous = verify_token(row.token, settings)
+        except jws.TokenError:
+            previous = None
+        if previous is not None and claims.issued_at <= previous.issued_at:
+            fresh = False
     row.token = token.strip()
     row.license_id = claims.license_id
-    row.revoked = False
-    row.last_ok_at = _now()
+    if fresh:
+        row.revoked = False
+        row.last_ok_at = _now()
     row.updated_at = _now()
     session.flush()
     effective = install_effective(session, settings)
@@ -325,10 +337,15 @@ def run_checkin(session: Session, client: httpx.Client | None = None) -> str:
     if response.status_code == 200 and data.get("status") == "ok":
         new_token = str(data.get("token") or "")
         try:
-            verify_token(new_token, settings)
+            returned = verify_token(new_token, settings)
         except jws.TokenError:
             logger.warning("registry returned a token that does not verify; ignoring it")
             return "failed"
+        if row.license_id and returned.license_id != row.license_id:
+            logger.warning("registry returned a token for a different license; ignoring it")
+            return "failed"
+        if not row.license_id:
+            row.license_id = returned.license_id
         row.token = new_token
         row.last_ok_at = _now()
         row.revoked = False

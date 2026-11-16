@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 from govagent.telemetry.exporters.azure import AzureMonitorExporter
@@ -20,6 +21,9 @@ from govagent_platform.services.errors import ServiceError
 logger = logging.getLogger("govagent_platform.sinks")
 
 _TYPES = {"mock", "cloudwatch", "azure"}
+# CloudWatch log group names: letters, digits and _ - / . # only, up to 512 characters. The platform
+# writes with its own AWS credentials, so a tenant must not be able to smuggle anything else in.
+_LOG_GROUP = re.compile(r"^[A-Za-z0-9_\-/.#]{1,512}$")
 
 
 def create_sink(session: Session, actor: Actor, *, sink_type: str, locator: str) -> TelemetrySink:
@@ -30,7 +34,12 @@ def create_sink(session: Session, actor: Actor, *, sink_type: str, locator: str)
         raise ServiceError(422, "sink_type must be mock, cloudwatch, or azure")
     if not locator or not locator.strip():
         raise ServiceError(422, "locator is required")
-    row = TelemetrySink(tenant_id=actor.tenant_id, sink_type=kind, locator=locator.strip())
+    cleaned = locator.strip()
+    if kind == "cloudwatch" and not _LOG_GROUP.fullmatch(cleaned):
+        raise ServiceError(422, "locator must be a CloudWatch log group name (letters, digits, _ - / . #)")
+    if len(cleaned) > 512:
+        raise ServiceError(422, "locator is too long")
+    row = TelemetrySink(tenant_id=actor.tenant_id, sink_type=kind, locator=cleaned)
     session.add(row)
     session.flush()
     write_audit(

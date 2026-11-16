@@ -13,7 +13,7 @@ import sys
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from govagent_platform.config import KNOWN_LOCAL_SECRETS, PRODUCTION, SettingsError, get_settings
+from govagent_platform.config import KNOWN_LOCAL_SECRETS, LOCAL_ENVIRONMENTS, SettingsError, get_settings
 from govagent_platform.db import begin_platform
 from govagent_platform.domain.models import Identity, PlatformRoleBinding, Role
 from govagent_platform.security.passwords import hash_password
@@ -94,11 +94,16 @@ def bootstrap_from_env() -> int:
             file=sys.stderr,
         )
         return 1
-    if (
-        os.environ.get("PLATFORM_ENVIRONMENT", "local").strip().lower() == PRODUCTION
-        and password in KNOWN_LOCAL_SECRETS
-    ):
-        print("PLATFORM_BOOTSTRAP_PASSWORD is a known local value; refusing in production.", file=sys.stderr)
+    # A known local password is accepted only when the environment is explicitly a local one.
+    # An unset or misspelled PLATFORM_ENVIRONMENT (for example "prod") must not create an
+    # operator whose password is published in the README and docker-compose.yml.
+    declared = os.environ.get("PLATFORM_ENVIRONMENT", "").strip().lower()
+    if password in KNOWN_LOCAL_SECRETS and declared not in LOCAL_ENVIRONMENTS:
+        print(
+            "PLATFORM_BOOTSTRAP_PASSWORD is a known local value; refusing unless PLATFORM_ENVIRONMENT is "
+            "local, test, development or dev.",
+            file=sys.stderr,
+        )
         return 1
     try:
         bootstrap_operator(email, password)

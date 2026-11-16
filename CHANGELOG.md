@@ -1,5 +1,17 @@
 # govagent-platform changelog
 
+## Unreleased
+
+Security review fixes (no schema change).
+
+- **Tenant boundary:** a tenant admin can no longer enrol another organisation's identity through `POST /tenant/v1/memberships` or SCIM `POST /Users` (it also stops a foreign account being locked out of password login). Only identities the tenant created, or already has a membership row for, can be enrolled.
+- **SCIM:** changing the members of a shared system role (`tenant_admin`, `tenant_auditor`) now needs `tenant.roles.write`, not just `tenant.users.write`.
+- **Licensing:** re-installing the same token no longer clears a revocation or resets the check-in clock; a registry reply carrying a token for a different license is ignored.
+- **Config:** `PLATFORM_ENVIRONMENT=prod|prd|live|release` is refused instead of silently running with development defaults; production requires https for `PLATFORM_PUBLIC_BASE_URL` (with Stripe) and `PLATFORM_LICENSE_SERVER_URL`; OIDC issuers must be https in production.
+- **Bootstrap:** the published local operator password is accepted only when `PLATFORM_ENVIRONMENT` is explicitly `local`, `test`, `development` or `dev`. An unset or misspelled value now refuses to create the operator.
+- **Public sign-in list** (`GET /platform/v1/session/oidc/providers`) no longer returns tenant ids or client ids.
+- **Input bounds:** evaluate tasks are capped at 50,000 characters; CloudWatch sink locators must be valid log-group names.
+
 ## 0.7.0
 
 EU AI Act policy packs, licensing, billing, tiers and roles. Design: `docs/design/licensing-billing-policies.md`. Upgrade notes: `docs/upgrade.md`.

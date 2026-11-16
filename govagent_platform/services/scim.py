@@ -14,11 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from govagent_platform.authz.permissions import TENANT_ROLES_WRITE
 from govagent_platform.domain.models import Identity, MembershipRole, Role, TenantMembership
 from govagent_platform.security.context import Actor
 from govagent_platform.services.audit import write_audit
 from govagent_platform.services.errors import ServiceError
 from govagent_platform.services.licensing import assert_seat_available
+from govagent_platform.services.memberships import identity_is_managed_by_tenant
 
 _USERNAME = re.compile(r'^userName eq "([^"]+)"$')
 
@@ -67,6 +69,9 @@ def create_user(session: Session, actor: Actor, body: dict) -> dict:
                 session.flush()
         except IntegrityError as exc:
             raise ServiceError(409, "Email is already registered") from exc
+    elif not identity_is_managed_by_tenant(session, _tenant_id(actor), identity.id):
+        # Another organisation's account. Never enrol it, and do not reveal whose it is.
+        raise ServiceError(409, "Email is already registered")
     elif body.get("externalId") and not identity.external_subject:
         identity.external_subject = str(body["externalId"])
         session.flush()
@@ -334,6 +339,7 @@ def _require_member(session: Session, actor: Actor, identity_id: UUID) -> None:
 
 
 def _replace_members(session: Session, actor: Actor, role: Role, member_ids: list[UUID]) -> None:
+    _guard_system_role(actor, role)
     current = list(
         session.scalars(
             select(MembershipRole).where(
@@ -355,7 +361,20 @@ def _replace_members(session: Session, actor: Actor, role: Role, member_ids: lis
     session.flush()
 
 
+def _guard_system_role(actor: Actor, role: Role) -> None:
+    """Shared system roles (tenant_admin, tenant_auditor) change hands only with ``tenant.roles.write``.
+
+    The SCIM routes need ``tenant.users.write`` alone, which is a weaker grant than the one that
+    guards ``POST /memberships/{id}/roles``. Without this check a user manager could put anyone,
+    themselves included, into tenant_admin through a group PATCH.
+    """
+
+    if role.tenant_id is None and not actor.has(TENANT_ROLES_WRITE):
+        raise ServiceError(403, "Changing the members of a system role needs the roles permission")
+
+
 def _add_members(session: Session, actor: Actor, role: Role, member_ids: list[UUID]) -> None:
+    _guard_system_role(actor, role)
     for identity_id in member_ids:
         _require_member(session, actor, identity_id)
         existing = session.get(MembershipRole, (actor.tenant_id, identity_id, role.id))
@@ -367,6 +386,7 @@ def _add_members(session: Session, actor: Actor, role: Role, member_ids: list[UU
 
 
 def _remove_members(session: Session, actor: Actor, role: Role, member_ids: list[UUID]) -> None:
+    _guard_system_role(actor, role)
     for identity_id in member_ids:
         row = session.get(MembershipRole, (actor.tenant_id, identity_id, role.id))
         if row is not None:

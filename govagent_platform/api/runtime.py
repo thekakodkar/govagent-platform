@@ -59,7 +59,8 @@ class ToolBody(BaseModel):
 
 
 class EvaluateBody(BaseModel):
-    task: str = Field(min_length=1)
+    # The guards (PII analysis, embeddings) cost CPU in proportion to the text, so cap it.
+    task: str = Field(min_length=1, max_length=50_000)
 
 
 class McpAuthorizeBody(BaseModel):
