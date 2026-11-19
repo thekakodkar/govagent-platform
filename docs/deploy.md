@@ -34,9 +34,13 @@ Generate every secret: `python -c "import secrets; print(secrets.token_urlsafe(4
 | `PLATFORM_BOOTSTRAP_EMAIL`, `PLATFORM_BOOTSTRAP_PASSWORD` | API, first start only | Creates the first operator (12+ characters in production). Remove afterwards. |
 | `PLATFORM_COOKIE_SECURE` | API | Defaults to true in production. |
 | `PLATFORM_TRUST_PROXY_HEADERS` | API | `true` only behind a proxy you control, so rate limits see the real client address. |
+| `PLATFORM_TRUSTED_PROXY_HOPS` | API | How many proxy hops to trust in `X-Forwarded-For`, counted from the right. Default 1. Ignored unless `PLATFORM_TRUST_PROXY_HEADERS` is on. |
+| `PLATFORM_ORIGIN_SECRET` | API | Optional. When set, the API only accepts requests (except `/healthz` and `/readyz`) that carry the same value in `X-Govagent-Origin`. Have the CDN or proxy add that header. 32+ characters in production. |
+| `PLATFORM_BLOCKED_CIDRS` | API | Optional comma-separated list of IPs or CIDRs to refuse with 403. |
 | `PLATFORM_ALLOWED_ORIGINS` | API | Comma-separated. Empty (same origin) in the normal layout. |
 | `PLATFORM_SESSION_TTL_SECONDS` | API | Default 28800. |
 | `PLATFORM_LOGIN_RATE_LIMIT`, `PLATFORM_LOGIN_RATE_WINDOW_SECONDS` | API | Failed sign-ins before 429: default 10 per 300 s, per client address and per account. |
+| `PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT` | API | Optional, default 0 (off). Failed sign-ins per account across all client addresses before 429, so a botnet rotating IPs cannot keep guessing one password. Setting it lets an attacker lock a known account out for the window; use a value well above `PLATFORM_LOGIN_RATE_LIMIT` (for example 30). |
 | `PLATFORM_MAX_BODY_BYTES` | API | Default 1 MiB. |
 | `PLATFORM_DB_POOL_SIZE`, `PLATFORM_DB_MAX_OVERFLOW`, `PLATFORM_DB_POOL_TIMEOUT_SECONDS`, `PLATFORM_DB_POOL_RECYCLE_SECONDS`, `PLATFORM_DB_STATEMENT_TIMEOUT_MS` | API | Defaults 10 / 10 / 30 / 1800 / 30000. Size so `workers x (pool + overflow)` stays under Postgres `max_connections`. |
 | `PLATFORM_WORKERS` | container | Uvicorn workers, default 1. Each worker loads the models. Prefer more replicas. |
@@ -122,6 +126,14 @@ Terminate TLS at the proxy. Forward `Host`, `X-Forwarded-For`, `X-Forwarded-Prot
 `PLATFORM_TRUST_PROXY_HEADERS=true` only when nothing but the proxy can reach the container. Do not
 publish port 8070 publicly. Add proxy-level rate limits on `/platform/v1/session`; the in-app limiter is
 per process.
+
+If a CDN sits in front of the origin, also set `PLATFORM_ORIGIN_SECRET` to a long random value and
+add a request-header rule that sets `X-Govagent-Origin` to the same secret on every request that
+passes through the CDN. That closes the path where an attacker calls the origin hostname directly
+(and spoofs `Host` or `X-Forwarded-For`). Keep `/healthz` (and `/readyz`, for Kubernetes probes)
+pointed at the container; those two paths stay open without the header. When the origin lock is on,
+`CF-Connecting-IP` is used as the client address. Optional `PLATFORM_BLOCKED_CIDRS` then blocks
+visitor networks at the app as well as at the CDN.
 
 ## 7. Backups and restore
 

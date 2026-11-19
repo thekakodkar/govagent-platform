@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+Abuse-path hardening (no schema change). All new controls are off until you set the matching
+environment variable, so existing deployments keep their current behaviour.
+
+- **Origin lock:** set `PLATFORM_ORIGIN_SECRET` and a proxy/CDN request-header rule for
+  `X-Govagent-Origin`. Requests that skip the proxy receive a cheap 403; `/healthz` and `/readyz`
+  stay open for probes. Production logs a warning when the lock is off.
+- **Client addresses:** `PLATFORM_TRUSTED_PROXY_HOPS` (default 1) selects the trusted
+  `X-Forwarded-For` hop; `CF-Connecting-IP` is honoured only after the origin lock accepts the
+  request. Optional `PLATFORM_BLOCKED_CIDRS` blocks listed networks. Access logs and failed
+  sign-in warnings now include the client address, path and user agent.
+- **Login throttle:** optional `PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT` (default off) throttles failed
+  sign-ins per account across all client addresses. The in-memory limiter no longer stores keys on
+  read and drops stale entries once it tracks more than 50,000, so IP rotation cannot grow memory.
+
 Security review fixes (no schema change).
 
 - **Tenant boundary:** a tenant admin can no longer enrol another organisation's identity through `POST /tenant/v1/memberships` or SCIM `POST /Users` (it also stops a foreign account being locked out of password login). Only identities the tenant created, or already has a membership row for, can be enrolled.

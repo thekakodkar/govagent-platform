@@ -36,6 +36,18 @@ disabling an account ends its sessions immediately. Nothing in the browser store
 cross-site `Sec-Fetch-Site`, are refused with 403. Add origins to `PLATFORM_ALLOWED_ORIGINS` only
 for a separate front end.
 
+**Origin lock and client addresses.** Set `PLATFORM_ORIGIN_SECRET` and have the trusted proxy or
+CDN add the same value as the `X-Govagent-Origin` request header. Every request except `/healthz`
+and `/readyz` is then rejected with a plain 403 unless the header matches, so callers that skip the
+proxy (for example by hitting the origin hostname) never reach login or the database. Bypass
+attempts are counted and logged at most once per client address every ten minutes (`ORIGIN_BYPASS_BLOCKED`);
+the secret is stripped before the rest of the app sees the request. Failed sign-ins and the HTTP
+access log include the resolved client address, user agent and path; they are not written to
+`audit_events`. Client addresses for rate limits take `PLATFORM_TRUSTED_PROXY_HOPS` (default 1)
+from the right of `X-Forwarded-For` when `PLATFORM_TRUST_PROXY_HEADERS` is on, and use
+`CF-Connecting-IP` only when the origin lock has already accepted the request. Optional
+`PLATFORM_BLOCKED_CIDRS` (comma-separated) refuses matching client addresses with 403.
+
 **Headers and limits.** CSP, `X-Content-Type-Options`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, `Permissions-Policy`, COOP/CORP, `Cache-Control: no-store` on API
 responses, HSTS in production. Request bodies are capped (`PLATFORM_MAX_BODY_BYTES`). `/docs` and

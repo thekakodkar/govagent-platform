@@ -7,7 +7,9 @@ exceptions behave and request-scoped context variables reach the endpoints.
 from __future__ import annotations
 
 import contextlib
+import hmac
 import logging
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
@@ -23,9 +25,18 @@ from govagent_platform.observability import (
     request_id_var,
     tenant_id_var,
 )
+from govagent_platform.security.client_ip import is_blocked, resolve_client_address
 from govagent_platform.telemetry import tracer
 
 logger = logging.getLogger("govagent_platform.http")
+
+ORIGIN_HEADER = b"x-govagent-origin"
+ORIGIN_LOCK_EXEMPT = frozenset({"/healthz", "/readyz"})
+ORIGIN_BYPASS_LOG_WINDOW = 10 * 60
+_FORBIDDEN_BODY = b"Forbidden"
+_origin_lock = threading.Lock()
+_ORIGIN_BYPASS_COUNT = 0
+_ORIGIN_BYPASS_LAST: dict[str, float] = {}
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -80,6 +91,82 @@ def _origin_allowed(headers: dict[str, str], scope: Scope, settings: Settings) -
     return parsed.scheme == scheme and parsed.netloc == host
 
 
+def origin_lock_status() -> dict[str, bool | int]:
+    """Operator-facing status. The secret itself is never included."""
+
+    from govagent_platform.config import get_settings
+
+    try:
+        enabled = bool(get_settings().origin_secret)
+    except Exception:  # noqa: BLE001 - status must stay available even mid-startup
+        enabled = False
+    return {"enabled": enabled, "blocked_since_boot": _ORIGIN_BYPASS_COUNT}
+
+
+def reset_origin_lock_stats() -> None:
+    """Test helper."""
+
+    global _ORIGIN_BYPASS_COUNT
+    with _origin_lock:
+        _ORIGIN_BYPASS_COUNT = 0
+        _ORIGIN_BYPASS_LAST.clear()
+
+
+def _secret_matches(provided: str, secret: str) -> bool:
+    if not provided or not secret:
+        return False
+    try:
+        return hmac.compare_digest(provided, secret)
+    except (TypeError, ValueError):
+        return False
+
+
+def _peer_for_bypass(scope: Scope, forwarded: str, hops: int, trust: bool) -> str:
+    client = scope.get("client")
+    peer = client[0] if client else "unknown"
+    # Bypass logs must not trust CF-Connecting-IP: a direct caller can forge it.
+    return resolve_client_address(
+        peer=peer or "unknown",
+        forwarded_for=forwarded,
+        cf_connecting_ip="",
+        origin_ok=False,
+        trust_proxy_headers=trust,
+        trusted_proxy_hops=hops,
+    )
+
+
+def _record_origin_bypass(scope: Scope, headers: dict[str, str], settings: Settings) -> None:
+    """Count every rejection. Log at most once per client address every ten minutes."""
+
+    global _ORIGIN_BYPASS_COUNT
+    ip = _peer_for_bypass(
+        scope,
+        headers.get("x-forwarded-for", ""),
+        settings.trusted_proxy_hops,
+        settings.trust_proxy_headers,
+    )
+    path = (scope.get("path") or "")[:200]
+    user_agent = (headers.get("user-agent") or "")[:255]
+    now = time.time()
+    should_log = False
+    with _origin_lock:
+        _ORIGIN_BYPASS_COUNT += 1
+        last = _ORIGIN_BYPASS_LAST.get(ip, 0.0)
+        if now - last >= ORIGIN_BYPASS_LOG_WINDOW:
+            _ORIGIN_BYPASS_LAST[ip] = now
+            if len(_ORIGIN_BYPASS_LAST) > 5000:
+                cutoff = now - ORIGIN_BYPASS_LOG_WINDOW
+                stale = [key for key, seen in _ORIGIN_BYPASS_LAST.items() if seen < cutoff][:2500]
+                for key in stale:
+                    _ORIGIN_BYPASS_LAST.pop(key, None)
+            should_log = True
+    if should_log:
+        logger.warning(
+            "origin bypass blocked",
+            extra={"event": "ORIGIN_BYPASS_BLOCKED", "client_ip": ip, "path": path, "user_agent": user_agent},
+        )
+
+
 class PlatformMiddleware:
     def __init__(self, app: ASGIApp, settings: Settings):
         self.app = app
@@ -90,6 +177,18 @@ class PlatformMiddleware:
             await self.app(scope, receive, send)
             return
 
+        provided_origin = ""
+        kept_headers: list[tuple[bytes, bytes]] = []
+        for key, value in scope.get("headers") or []:
+            if key == ORIGIN_HEADER:
+                provided_origin = value.decode("latin-1").strip()
+            else:
+                kept_headers.append((key, value))
+        scope = dict(scope)
+        scope["headers"] = kept_headers
+        state = dict(scope.get("state") or {})
+        scope["state"] = state
+
         headers = _headers(scope)
         request_id = new_request_id(headers.get("x-request-id"))
         request_id_var.set(request_id)
@@ -98,14 +197,34 @@ class PlatformMiddleware:
         path = scope["path"]
         started = time.perf_counter()
         status_holder = {"status": 500}
+        origin_ok = False
+        if self.settings.origin_secret and path not in ORIGIN_LOCK_EXEMPT and _secret_matches(
+            provided_origin, self.settings.origin_secret
+        ):
+            origin_ok = True
+            state["platform_origin_ok"] = True
+        peer = scope["client"][0] if scope.get("client") else "unknown"
+        client_ip = resolve_client_address(
+            peer=peer or "unknown",
+            forwarded_for=headers.get("x-forwarded-for", ""),
+            cf_connecting_ip=headers.get("cf-connecting-ip", ""),
+            origin_ok=origin_ok,
+            trust_proxy_headers=self.settings.trust_proxy_headers,
+            trusted_proxy_hops=self.settings.trusted_proxy_hops,
+        )
 
-        async def respond(status: int, body: bytes, extra: list[tuple[bytes, bytes]] | None = None) -> None:
+        async def respond(
+            status: int,
+            body: bytes,
+            extra: list[tuple[bytes, bytes]] | None = None,
+            content_type: bytes = b"application/json",
+        ) -> None:
             status_holder["status"] = status
             await send_wrapper(
                 {
                     "type": "http.response.start",
                     "status": status,
-                    "headers": [(b"content-type", b"application/json"), *(extra or [])],
+                    "headers": [(b"content-type", content_type), *(extra or [])],
                 }
             )
             await send({"type": "http.response.body", "body": body})
@@ -125,6 +244,17 @@ class PlatformMiddleware:
             span.set_attribute("http.request.method", method)
             span.set_attribute("http.request_id", request_id)
             try:
+                if self.settings.origin_secret and path not in ORIGIN_LOCK_EXEMPT and not origin_ok:
+                    _record_origin_bypass(scope, headers, self.settings)
+                    await respond(403, _FORBIDDEN_BODY, content_type=b"text/plain; charset=utf-8")
+                    return
+                if is_blocked(client_ip, self.settings.blocked_networks):
+                    logger.warning(
+                        "blocked cidr",
+                        extra={"event": "CLIENT_IP_BLOCKED", "client_ip": client_ip, "path": path[:200]},
+                    )
+                    await respond(403, _FORBIDDEN_BODY, content_type=b"text/plain; charset=utf-8")
+                    return
                 if method in UNSAFE_METHODS:
                     if not _origin_allowed(headers, scope, self.settings):
                         await respond(403, b'{"detail":"Cross-origin request refused"}')
@@ -160,6 +290,7 @@ class PlatformMiddleware:
                             "route": template,
                             "status": status_holder["status"],
                             "duration_ms": round(duration * 1000, 1),
+                            "client_ip": client_ip,
                         },
                     )
 

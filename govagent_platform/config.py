@@ -65,6 +65,18 @@ def _int(name: str, default: int, *, minimum: int = 0) -> int:
     return value
 
 
+def _blocked_networks(name: str) -> tuple:
+    from govagent_platform.security.client_ip import parse_blocked_cidrs
+
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return ()
+    try:
+        return parse_blocked_cidrs(raw)
+    except ValueError as exc:
+        raise SettingsError(f"{name} contains an invalid CIDR: {exc}") from exc
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str  # owner role; migrations only, may be empty for the API
@@ -77,8 +89,12 @@ class Settings:
     allow_stub_oidc: bool = True
     allowed_origins: tuple[str, ...] = field(default_factory=tuple)
     trust_proxy_headers: bool = False
+    trusted_proxy_hops: int = 1
+    origin_secret: str = field(default="", repr=False)
+    blocked_networks: tuple = field(default_factory=tuple)
     login_rate_limit: int = 10
     login_rate_window_seconds: int = 300
+    login_account_rate_limit: int = 0  # 0 = off; failures per account across all addresses
     max_body_bytes: int = 1_048_576
     db_pool_size: int = 10
     db_max_overflow: int = 10
@@ -172,6 +188,12 @@ def validate_production(settings: Settings, *, bootstrap_password: str = "") -> 
         problems.append("PLATFORM_LICENSE_SERVER_URL must be an https URL")
     if settings.metrics_enabled and not settings.metrics_token:
         problems.append("PLATFORM_METRICS_TOKEN is required when metrics are enabled")
+    if settings.origin_secret:
+        secret = settings.origin_secret
+        if len(secret) < 32:
+            problems.append("PLATFORM_ORIGIN_SECRET must be at least 32 characters")
+        if secret in KNOWN_LOCAL_SECRETS or secret.lower().startswith(("local-", "test-", "change")):
+            problems.append("PLATFORM_ORIGIN_SECRET is a known local or example value")
     if problems:
         raise SettingsError("Unsafe production configuration: " + "; ".join(problems))
 
@@ -234,8 +256,12 @@ def get_settings(*, require_secret: bool = True) -> Settings:
         allow_stub_oidc=_flag("PLATFORM_ALLOW_STUB_OIDC", environment in LOCAL_ENVIRONMENTS),
         allowed_origins=origins,
         trust_proxy_headers=_flag("PLATFORM_TRUST_PROXY_HEADERS", False),
+        trusted_proxy_hops=_int("PLATFORM_TRUSTED_PROXY_HOPS", 1, minimum=0),
+        origin_secret=os.environ.get("PLATFORM_ORIGIN_SECRET", "").strip(),
+        blocked_networks=_blocked_networks("PLATFORM_BLOCKED_CIDRS"),
         login_rate_limit=_int("PLATFORM_LOGIN_RATE_LIMIT", 10, minimum=1),
         login_rate_window_seconds=_int("PLATFORM_LOGIN_RATE_WINDOW_SECONDS", 300, minimum=1),
+        login_account_rate_limit=_int("PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT", 0, minimum=0),
         max_body_bytes=_int("PLATFORM_MAX_BODY_BYTES", 1_048_576, minimum=1024),
         db_pool_size=_int("PLATFORM_DB_POOL_SIZE", 10, minimum=1),
         db_max_overflow=_int("PLATFORM_DB_MAX_OVERFLOW", 10),

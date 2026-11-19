@@ -452,3 +452,245 @@ def test_application_role_cannot_rewrite_audit_or_ledger(platform_database):
 def test_each_request_gets_its_own_request_id(make_client):
     client = make_client()
     assert client.get("/healthz").headers["x-request-id"] != client.get("/healthz").headers["x-request-id"]
+
+
+# ------------------------------------------------------------------ origin lock / client IP
+
+
+ORIGIN_SECRET = "origin-lock-secret-value-32ch-min!"
+
+
+def test_origin_lock_is_off_by_default(make_client):
+    client = make_client()
+    assert client.get("/version").status_code == 200
+    assert client.get("/healthz").status_code == 200
+
+
+def test_origin_lock_refuses_requests_without_the_header(make_client):
+    from govagent_platform.api.middleware import origin_lock_status, reset_origin_lock_stats
+
+    reset_origin_lock_stats()
+    client = make_client(PLATFORM_ORIGIN_SECRET=ORIGIN_SECRET)
+    blocked = client.get("/version")
+    assert blocked.status_code == 403
+    assert blocked.text == "Forbidden"
+    assert blocked.headers["x-content-type-options"] == "nosniff"
+    # Probes stay open so Kubernetes and the container healthcheck keep working.
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/readyz").status_code == 200
+    # A matching header is admitted; a wrong one is not.
+    assert client.get("/version", headers={"X-Govagent-Origin": ORIGIN_SECRET}).status_code == 200
+    assert client.get("/version", headers={"X-Govagent-Origin": "wrong-secret"}).status_code == 403
+    assert origin_lock_status()["enabled"] is True
+    assert origin_lock_status()["blocked_since_boot"] >= 2
+
+
+def test_origin_lock_strips_the_secret_header(make_client):
+    import anyio
+
+    captured: list[list[tuple[bytes, bytes]]] = []
+
+    async def inner(scope, receive, send):
+        captured.append(list(scope.get("headers") or []))
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    from govagent_platform.api.middleware import PlatformMiddleware
+    from govagent_platform.config import get_settings
+
+    make_client(PLATFORM_ORIGIN_SECRET=ORIGIN_SECRET)
+    settings = get_settings()
+
+    async def invoke() -> None:
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message) -> None:
+            return None
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/version",
+            "raw_path": b"/version",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"x-govagent-origin", ORIGIN_SECRET.encode()),
+                (b"x-request-id", b"req-lock-01"),
+            ],
+            "client": ("testclient", 50000),
+            "server": ("testserver", 80),
+        }
+        await PlatformMiddleware(inner, settings)(scope, receive, send)
+
+    anyio.run(invoke)
+    assert captured
+    names = {name for name, _ in captured[0]}
+    assert b"x-govagent-origin" not in names
+    assert b"x-request-id" in names
+
+
+def test_cf_connecting_ip_is_used_only_after_the_origin_lock(make_client):
+    from govagent_platform.security.ratelimit import limiter
+
+    # Without the lock, a forged CF-Connecting-IP must not change the throttle key.
+    open_client = make_client(PLATFORM_TRUST_PROXY_HEADERS="true", PLATFORM_LOGIN_RATE_LIMIT="2")
+    forged = {"CF-Connecting-IP": "203.0.113.77", "X-Forwarded-For": "198.51.100.9"}
+    assert _login(open_client, password="wrong-password-1", headers=forged).status_code == 401
+    # Same peer, different forged CF header, still the same limiter (the testclient address).
+    limiter.reset()
+    locked = make_client(
+        PLATFORM_ORIGIN_SECRET=ORIGIN_SECRET,
+        PLATFORM_TRUST_PROXY_HEADERS="true",
+        PLATFORM_LOGIN_RATE_LIMIT="2",
+    )
+    ok_headers = {"X-Govagent-Origin": ORIGIN_SECRET, "CF-Connecting-IP": "203.0.113.77"}
+    first = _login(locked, password="wrong-password-1", headers=ok_headers)
+    assert first.status_code == 401
+    # A different visitor IP is a different throttle bucket.
+    other = {"X-Govagent-Origin": ORIGIN_SECRET, "CF-Connecting-IP": "203.0.113.88"}
+    assert _login(locked, password="wrong-password-1", headers=other).status_code == 401
+    # The first visitor hits the limit on the third failure.
+    third = _login(locked, password="wrong-password-1", headers=ok_headers)
+    assert third.status_code == 401
+    assert _login(locked, password="wrong-password-1", headers=ok_headers).status_code == 429
+
+
+def test_trusted_proxy_hops_take_the_right_hand_xff_entry():
+    from govagent_platform.security.client_ip import resolve_client_address
+
+    xff = "203.0.113.10, 198.51.100.2, 192.0.2.1"
+    assert (
+        resolve_client_address(
+            peer="10.0.0.1",
+            forwarded_for=xff,
+            trust_proxy_headers=True,
+            trusted_proxy_hops=1,
+        )
+        == "192.0.2.1"
+    )
+    assert (
+        resolve_client_address(
+            peer="10.0.0.1",
+            forwarded_for=xff,
+            trust_proxy_headers=True,
+            trusted_proxy_hops=2,
+        )
+        == "198.51.100.2"
+    )
+    assert (
+        resolve_client_address(
+            peer="10.0.0.1",
+            forwarded_for=xff,
+            trust_proxy_headers=False,
+            trusted_proxy_hops=1,
+        )
+        == "10.0.0.1"
+    )
+    # Forged CF-Connecting-IP is ignored unless the origin lock accepted the request.
+    assert (
+        resolve_client_address(
+            peer="10.0.0.1",
+            forwarded_for=xff,
+            cf_connecting_ip="203.0.113.77",
+            origin_ok=False,
+            trust_proxy_headers=True,
+            trusted_proxy_hops=1,
+        )
+        == "192.0.2.1"
+    )
+    assert (
+        resolve_client_address(
+            peer="10.0.0.1",
+            forwarded_for=xff,
+            cf_connecting_ip="203.0.113.77",
+            origin_ok=True,
+        )
+        == "203.0.113.77"
+    )
+
+
+def test_blocked_cidrs_refuse_matching_clients(make_client):
+    client = make_client(
+        PLATFORM_TRUST_PROXY_HEADERS="true",
+        PLATFORM_BLOCKED_CIDRS="203.0.113.0/24, 192.0.2.8",
+    )
+    blocked = client.get("/version", headers={"X-Forwarded-For": "198.51.100.1, 203.0.113.50"})
+    assert blocked.status_code == 403
+    assert blocked.text == "Forbidden"
+    allowed = client.get("/version", headers={"X-Forwarded-For": "198.51.100.1"})
+    assert allowed.status_code == 200
+    # Health probes are still checked against the block list (they come from the kubelet, not the CDN).
+    assert client.get("/healthz").status_code == 200
+
+
+def test_invalid_blocked_cidr_is_rejected(monkeypatch):
+    monkeypatch.setenv("PLATFORM_BLOCKED_CIDRS", "not-a-cidr")
+    clear_settings_cache()
+    with pytest.raises(SettingsError, match="PLATFORM_BLOCKED_CIDRS"):
+        get_settings()
+    clear_settings_cache()
+
+
+def test_production_refuses_a_short_origin_secret(monkeypatch):
+    _prod_env(monkeypatch, PLATFORM_ORIGIN_SECRET="short")
+    with pytest.raises(SettingsError, match="ORIGIN_SECRET"):
+        get_settings()
+    clear_settings_cache()
+
+
+def test_failed_login_log_includes_ip_path_and_user_agent(make_client, caplog):
+    client = make_client()
+    caplog.set_level(logging.WARNING, logger="govagent_platform.auth")
+    _login(client, password="wrong-password-1", headers={"User-Agent": "audit-bot/1.0"})
+    records = [r for r in caplog.records if getattr(r, "event", "") == "auth.login_failed"]
+    assert records
+    assert records[0].path == "/platform/v1/session"
+    assert records[0].user_agent == "audit-bot/1.0"
+    assert records[0].client_ip
+
+
+def test_per_account_limit_is_off_by_default(make_client):
+    client = make_client(PLATFORM_ORIGIN_SECRET=ORIGIN_SECRET, PLATFORM_LOGIN_RATE_LIMIT="2")
+    for index in range(4):
+        headers = {"X-Govagent-Origin": ORIGIN_SECRET, "CF-Connecting-IP": f"203.0.113.{10 + index}"}
+        assert _login(client, password="wrong-password-1", headers=headers).status_code == 401
+
+
+def test_per_account_limit_spans_client_addresses(make_client):
+    client = make_client(
+        PLATFORM_ORIGIN_SECRET=ORIGIN_SECRET,
+        PLATFORM_LOGIN_RATE_LIMIT="10",
+        PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT="3",
+    )
+    for index in range(3):
+        headers = {"X-Govagent-Origin": ORIGIN_SECRET, "CF-Connecting-IP": f"198.51.100.{10 + index}"}
+        assert _login(client, password="wrong-password-1", headers=headers).status_code == 401
+    rotated = {"X-Govagent-Origin": ORIGIN_SECRET, "CF-Connecting-IP": "198.51.100.99"}
+    blocked = _login(client, password="wrong-password-1", headers=rotated)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) > 0
+    # Another account from the same rotated address is unaffected.
+    other = _login(client, "nobody@example.com", "wrong-password-1", headers=rotated)
+    assert other.status_code == 401
+
+
+def test_failure_limiter_does_not_store_keys_on_read_and_stays_bounded(monkeypatch):
+    from govagent_platform.security import ratelimit
+
+    local = ratelimit.FailureLimiter()
+    assert local.retry_after([f"ip:192.0.2.{i}" for i in range(50)], 3, 60) == 0
+    assert len(local._events) == 0
+    monkeypatch.setattr(ratelimit, "MAX_TRACKED_KEYS", 10)
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: clock["now"])
+    for index in range(10):
+        local.record_failure([f"ip:198.51.100.{index}"], 60)
+    clock["now"] += 120  # every earlier failure is now outside the window
+    assert len(local._events) == 10  # at the cap: nothing swept yet
+    local.record_failure(["ip:203.0.113.1"], 60)
+    assert set(local._events) == {"ip:203.0.113.1"}  # over the cap: stale keys dropped

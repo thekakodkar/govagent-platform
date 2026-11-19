@@ -103,8 +103,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             "deployment": settings.deployment,
             "docs": settings.enable_docs,
             "metrics": settings.metrics_enabled,
+            "origin_lock": bool(settings.origin_secret),
         },
     )
+    if settings.is_production and not settings.origin_secret:
+        logger.warning(
+            "origin lock is off; the API accepts requests that skip the proxy",
+            extra={"event": "origin_lock.off"},
+        )
     checkin = None
     if settings.deployment == "self_hosted" and settings.license_server_url:
         checkin = asyncio.create_task(_checkin_loop(settings.license_checkin_hours))

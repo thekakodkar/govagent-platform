@@ -21,6 +21,7 @@ from govagent_platform.authz.permissions import (
 from govagent_platform.config import SettingsError, get_settings
 from govagent_platform.db import begin_authenticate
 from govagent_platform.domain.models import Identity, Tenant, TenantMembership
+from govagent_platform.security.client_ip import client_address
 from govagent_platform.security.context import Actor
 from govagent_platform.security.dependencies import current_actor, get_db, require, role_codes_for_identity
 from govagent_platform.security.login import dummy_hash, issue_session
@@ -145,7 +146,15 @@ def login(body: LoginBody, request: Request, response: Response, session: Sessio
     password_ok = verify_password(body.password, stored_hash or dummy_hash())
     if identity is None or identity.status != "active" or stored_hash is None or not password_ok:
         record_failure(throttle)
-        logger.warning("sign-in rejected", extra={"event": "auth.login_failed"})
+        logger.warning(
+            "sign-in rejected",
+            extra={
+                "event": "auth.login_failed",
+                "client_ip": client_address(request),
+                "path": request.url.path,
+                "user_agent": (request.headers.get("user-agent") or "")[:255],
+            },
+        )
         raise HTTPException(status_code=401, detail="Authentication required")
 
     platform_codes = role_codes_for_identity(session, identity.id)
@@ -168,6 +177,15 @@ def login(body: LoginBody, request: Request, response: Response, session: Sessio
                 usable.append(membership)
         if not usable:
             record_failure(throttle)
+            logger.warning(
+                "sign-in rejected",
+                extra={
+                    "event": "auth.login_failed",
+                    "client_ip": client_address(request),
+                    "path": request.url.path,
+                    "user_agent": (request.headers.get("user-agent") or "")[:255],
+                },
+            )
             raise HTTPException(status_code=401, detail="Authentication required")
         if len(usable) > 1:
             raise HTTPException(
