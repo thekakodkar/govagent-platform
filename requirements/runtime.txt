@@ -602,9 +602,9 @@ fsspec==2026.9.0 ; python_version >= "3.11" and python_version < "3.14" \
 googleapis-common-protos==1.76.0 ; python_version >= "3.11" and python_version < "3.14" \
     --hash=sha256:59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac \
     --hash=sha256:71db0e44a1d4c2dd024ebad44ca67129cc1e2892e4861df466764749d5ef8642
-govagent==3.5.0 ; python_version >= "3.11" and python_version < "3.14" \
-    --hash=sha256:10da1c6ee412884260db4b05b18723ccc7308d5530611325438d9a5e2293f5d4 \
-    --hash=sha256:e0a8708963d1264345445258666a2894410f3e04c1dfdde36b3959b882cca756
+govagent==3.5.1 ; python_version >= "3.11" and python_version < "3.14" \
+    --hash=sha256:6272f518a4aa91e7219315bf83266893ff1f09a209118125eec7910225a18c04 \
+    --hash=sha256:e3b14fc1291bff1076e89212da7b47ac8abb80126c546cc8950d97fbe492428c
 greenlet==3.5.6 ; python_version >= "3.11" and python_version < "3.14" and (sys_platform == "linux" and (platform_machine == "aarch64" or platform_machine == "x86_64") or platform_machine == "x86_64" or platform_machine == "amd64" or platform_machine == "AMD64" or platform_machine == "win32" or platform_machine == "WIN32" or platform_machine == "aarch64" or platform_machine == "ppc64le") and python_version >= "3.10" \
     --hash=sha256:0616b8f878098c5681fd8f0dc92d887551717402342a70f0abcbfea5f5ad8a44 \
     --hash=sha256:06c0e933290fba8ffe53ead4ae1b8044b0e9754b75cebf381aa2bc3e50d82fac \

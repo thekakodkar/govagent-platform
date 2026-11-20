@@ -2,5 +2,5 @@ apiVersion: v2
 name: govagent-platform
 description: Private govagent control plane (API plus console). Migrations run as a pre-install/upgrade Job.
 type: application
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.8.0
+appVersion: "0.8.0"

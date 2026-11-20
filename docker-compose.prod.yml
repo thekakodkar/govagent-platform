@@ -16,6 +16,11 @@ x-api-env: &api-env
   PLATFORM_APP_DATABASE_URL: ${PLATFORM_APP_DATABASE_URL:?set the govagent_app connection URL}
   PLATFORM_SESSION_SECRET: ${PLATFORM_SESSION_SECRET:?set a random value of at least 32 characters}
   PLATFORM_TRUST_PROXY_HEADERS: ${PLATFORM_TRUST_PROXY_HEADERS:-true}
+  # Abuse hardening (0.8.0); all optional, empty or 0 = off. See docs/deploy.md section 6.
+  PLATFORM_ORIGIN_SECRET: ${PLATFORM_ORIGIN_SECRET:-}
+  PLATFORM_TRUSTED_PROXY_HOPS: ${PLATFORM_TRUSTED_PROXY_HOPS:-1}
+  PLATFORM_BLOCKED_CIDRS: ${PLATFORM_BLOCKED_CIDRS:-}
+  PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT: ${PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT:-0}
   PLATFORM_ALLOWED_ORIGINS: ${PLATFORM_ALLOWED_ORIGINS:-}
   PLATFORM_LLM_PROVIDER: ${PLATFORM_LLM_PROVIDER:-scripted}
   PLATFORM_LOG_FORMAT: json
@@ -43,7 +48,7 @@ x-api-env: &api-env
 
 services:
   migrate:
-    image: ${PLATFORM_IMAGE:-govagent-platform:0.7.0}
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.8.0}
     command: ["migrate"]
     restart: "no"
     environment:
@@ -57,7 +62,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   platform-api:
-    image: ${PLATFORM_IMAGE:-govagent-platform:0.7.0}
+    image: ${PLATFORM_IMAGE:-govagent-platform:0.8.0}
     depends_on:
       migrate:
         condition: service_completed_successfully

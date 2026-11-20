@@ -12,7 +12,7 @@ replicaCount: 2
 #   optional: PLATFORM_BOOTSTRAP_EMAIL, PLATFORM_BOOTSTRAP_PASSWORD, PLATFORM_METRICS_TOKEN,
 #             OPENAI_API_KEY, AZURE_OPENAI_API_KEY, ANTHROPIC_API_KEY,
 #             STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, PLATFORM_LICENSE_SIGNING_KEY (cloud registry),
-#             PLATFORM_LICENSE_KEY (self-hosted). Non-secret STRIPE_PRICE_*, PLATFORM_DEPLOYMENT and
+#             PLATFORM_LICENSE_KEY (self-hosted), PLATFORM_ORIGIN_SECRET (origin lock). Non-secret STRIPE_PRICE_*, PLATFORM_DEPLOYMENT and
 #             PLATFORM_LICENSE_SERVER_URL go in env or extraEnv.
 existingSecret: ""
 
@@ -21,7 +21,8 @@ env:                  # non-secret settings
   PLATFORM_TRUST_PROXY_HEADERS: "true"
   PLATFORM_LLM_PROVIDER: scripted
   PLATFORM_LOG_FORMAT: json
-extraEnv: []          # e.g. OTEL_EXPORTER_OTLP_ENDPOINT, PLATFORM_ALLOWED_ORIGINS
+extraEnv: []          # e.g. OTEL_EXPORTER_OTLP_ENDPOINT, PLATFORM_ALLOWED_ORIGINS,
+                      # PLATFORM_TRUSTED_PROXY_HOPS, PLATFORM_BLOCKED_CIDRS, PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT
 
 migration:
   enabled: true

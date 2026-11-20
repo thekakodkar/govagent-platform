@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.0 (2026-11-20)
+
+Security release. No schema change, no migration. Requires `govagent>=3.5.1`. Upgrade notes: `docs/upgrade.md`.
+Image: `ghcr.io/thekakodkar/govagent-platform:0.8.0` (private).
+
 Abuse-path hardening (no schema change). All new controls are off until you set the matching
 environment variable, so existing deployments keep their current behaviour.
 

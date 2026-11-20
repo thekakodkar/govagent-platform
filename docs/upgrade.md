@@ -1,5 +1,35 @@
 # Upgrade guide
 
+## 0.7.0 to 0.8.0
+
+0.8.0 is a security release. **No migration**; `audit_events` and `fiscal_ledger_entries` are not
+touched. Build or pull `govagent-platform:0.8.0`, roll the API, check `/readyz` and `/version`
+(platform 0.8.0). The library pin is now `govagent>=3.5.1`.
+
+### New optional settings (all off unless set)
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `PLATFORM_ORIGIN_SECRET` | empty (off) | Origin lock: requests without `X-Govagent-Origin` set to this value get 403, except `/healthz` and `/readyz`. 32+ characters in production. |
+| `PLATFORM_TRUSTED_PROXY_HOPS` | `1` | Which `X-Forwarded-For` hop (from the right) is the client, when `PLATFORM_TRUST_PROXY_HEADERS` is on. `CF-Connecting-IP` is used only after the origin lock accepts a request. |
+| `PLATFORM_BLOCKED_CIDRS` | empty | Comma-separated IPs/CIDRs refused with 403. |
+| `PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT` | `0` (off) | Failed sign-ins per account across all addresses before 429. Use a value well above `PLATFORM_LOGIN_RATE_LIMIT`, for example 30. |
+
+`docker-compose.prod.yml` and the Helm chart now pass these through (Helm reads
+`PLATFORM_ORIGIN_SECRET` from `existingSecret`; the others go in `env` or `extraEnv`).
+
+### Behavior changes you must plan for
+
+| Area | 0.7.0 | 0.8.0 |
+| --- | --- | --- |
+| `PLATFORM_ENVIRONMENT` | `prod`, `prd`, `live`, `release` silently ran with development defaults | Refused at startup. Use `production`. |
+| Bootstrap operator | Local example password also accepted when `PLATFORM_ENVIRONMENT` was unset or misspelled | Accepted only when `PLATFORM_ENVIRONMENT` is explicitly `local`, `test`, `development` or `dev`. |
+| Production URLs | http allowed | `PLATFORM_PUBLIC_BASE_URL` (with Stripe), `PLATFORM_LICENSE_SERVER_URL` and OIDC issuers must be https. |
+| Membership / SCIM enrolment | A tenant admin could enrol another organisation's identity | Only identities the tenant created or already has a membership for. Shared system-role membership via SCIM needs `tenant.roles.write`. |
+| `GET /platform/v1/session/oidc/providers` | Returned tenant and client ids | Returns neither. |
+| Evaluate tasks | Unbounded | Capped at 50,000 characters. |
+| Access logs / failed sign-ins | No client address | Include client address, path and user agent. |
+
 ## 0.6.0 to 0.7.0
 
 0.7.0 adds EU AI Act policy packs, signed licenses (cloud or self-hosted), Stripe billing, tiers and the

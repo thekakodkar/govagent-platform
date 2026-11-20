@@ -1409,14 +1409,14 @@ grpc = ["grpcio (>=1.59.0,<2.0.0)"]
 
 [[package]]
 name = "govagent"
-version = "3.5.0"
+version = "3.5.1"
 description = "The Governance-First Framework for Agentic AI, Enterprise Middleware & OCI Supply Chain Gating"
 optional = false
 python-versions = "<3.14,>=3.10"
 groups = ["main"]
 files = [
-    {file = "govagent-3.5.0-py3-none-any.whl", hash = "sha256:10da1c6ee412884260db4b05b18723ccc7308d5530611325438d9a5e2293f5d4"},
-    {file = "govagent-3.5.0.tar.gz", hash = "sha256:e0a8708963d1264345445258666a2894410f3e04c1dfdde36b3959b882cca756"},
+    {file = "govagent-3.5.1-py3-none-any.whl", hash = "sha256:6272f518a4aa91e7219315bf83266893ff1f09a209118125eec7910225a18c04"},
+    {file = "govagent-3.5.1.tar.gz", hash = "sha256:e3b14fc1291bff1076e89212da7b47ac8abb80126c546cc8950d97fbe492428c"},
 ]
 
 [package.dependencies]
@@ -1430,14 +1430,14 @@ presidio-anonymizer = ">=2.2.0"
 pydantic = ">=2.0.0"
 python-dotenv = ">=1.0.0"
 pyyaml = ">=6.0.0"
-sentence-transformers = {version = ">=5.6.0,<6.0.0", optional = true, markers = "extra == \"enterprise\""}
+sentence-transformers = {version = ">=5.6,<7.0", optional = true, markers = "extra == \"enterprise\""}
 slack-sdk = ">=3.0.0"
 spacy = ">=3.0.0"
 
 [package.extras]
 anthropic = ["anthropic"]
 crewai = ["crewai (>=1.15.0,<2.0.0)"]
-enterprise = ["sentence-transformers (>=5.6.0,<6.0.0)"]
+enterprise = ["sentence-transformers (>=5.6,<7.0)"]
 langchain = ["langchain-core (>=0.1.0)", "langchain-openai (>=0.1.0)", "openai"]
 mcp = ["mcp (>=1.0.0)"]
 openai = ["openai"]
@@ -5914,4 +5914,4 @@ openai = ["openai"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.14"
-content-hash = "4e04acff6a0e0b1e059b8d8e8c74a1dbe959fda069a970fcd803a3456b045c66"
+content-hash = "2cc8545b16086b98b33796700f0314f581074e822b73ef6b93226718d5b3d016"

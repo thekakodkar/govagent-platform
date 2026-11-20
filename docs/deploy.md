@@ -6,10 +6,10 @@ registry (the release workflow pushes tagged builds to this repository's private
 run it with a migration step that is separate from the API.
 
 ```
-docker build --build-arg VERSION=0.7.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.7.0 .
+docker build --build-arg VERSION=0.8.0 --build-arg REVISION=$(git rev-parse HEAD) -t govagent-platform:0.8.0 .
 ```
 
-Always deploy a versioned tag (`0.7.0`) or a digest, never `latest`.
+Always deploy a versioned tag (`0.8.0`) or a digest, never `latest`.
 
 ## 1. Prerequisites
 
@@ -97,7 +97,7 @@ Supply secrets as an existing Secret (`existingSecret`), not in values.
 
 ```
 helm upgrade --install govagent-platform deploy/helm/govagent-platform \
-  --set image.repository=ghcr.io/thekakodkar/govagent-platform --set image.tag=0.7.0 \
+  --set image.repository=ghcr.io/thekakodkar/govagent-platform --set image.tag=0.8.0 \
   --set existingSecret=govagent-platform-secrets
 ```
 
@@ -134,6 +134,25 @@ passes through the CDN. That closes the path where an attacker calls the origin 
 pointed at the container; those two paths stay open without the header. When the origin lock is on,
 `CF-Connecting-IP` is used as the client address. Optional `PLATFORM_BLOCKED_CIDRS` then blocks
 visitor networks at the app as well as at the CDN.
+
+Cloudflare example (free plan is enough):
+
+1. Generate the secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"` and set it as
+   `PLATFORM_ORIGIN_SECRET` on the API (Helm: key `PLATFORM_ORIGIN_SECRET` in `existingSecret`;
+   compose: `.env`).
+2. In Cloudflare, Rules > Transform Rules > Modify Request Header > Create rule. Match the API
+   hostname (for example `http.host eq "govagent.example.com"`), then *Set static* header
+   `X-Govagent-Origin` to the same value. Deploy it. The proxy (orange cloud) must be on for the
+   hostname, otherwise the header is never added.
+3. Restart the API and check: a request through Cloudflare works, a request straight to the origin
+   hostname gets `403 Forbidden`, and `/healthz` still answers on the origin. Remove any public
+   provider hostname (for example `*.up.railway.app`) you do not need.
+4. Optional: a Cloudflare custom rule (Security > Security rules > Custom rules) that blocks
+   abusive networks, for example `(ip.src.country eq "T1")` for Tor, plus
+   `PLATFORM_BLOCKED_CIDRS` for the same ranges at the app.
+
+To rotate the secret, update the Cloudflare rule and the API variable together; requests in between
+receive 403.
 
 ## 7. Backups and restore
 

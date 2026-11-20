@@ -93,7 +93,7 @@ Registry package with provenance. The project is never published to PyPI.
 
 ## Known limitations
 
-See "Remaining gaps" in the release notes of the version you run. At 0.7.0: live OIDC code exchange
+See "Remaining gaps" in the release notes of the version you run. At 0.8.0: live OIDC code exchange
 is not implemented (only the disabled-in-production stub); SCIM requires a cookie session rather
 than a bearer token; the login rate limiter is per process, so use ingress limits with several
 replicas; sessions are stateless (revocation is by identity status or by rotating

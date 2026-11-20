@@ -79,6 +79,19 @@ and the licensing variables in [docs/deploy.md](docs/deploy.md).
 
 See [docs/deploy.md](docs/deploy.md) (configuration, migrations, probes, backups), [docs/upgrade.md](docs/upgrade.md), [SECURITY.md](SECURITY.md), `docker-compose.prod.yml` and `deploy/helm/govagent-platform`. In `PLATFORM_ENVIRONMENT=production` the API refuses weak or example secrets. Smoke-test a running stack with `scripts/smoke.sh`.
 
+Current version: **0.8.0** (private image `ghcr.io/thekakodkar/govagent-platform:0.8.0`, built by the `Release image` workflow on a `v*` tag; never published to PyPI). Requires `govagent>=3.5.1`.
+
+### Abuse hardening (0.8.0, all opt-in)
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PLATFORM_ORIGIN_SECRET` | off | Origin lock. Have your CDN (for example a Cloudflare *Modify Request Header* transform rule) add `X-Govagent-Origin: <secret>`; direct hits on the origin get 403. `/healthz` and `/readyz` stay open. |
+| `PLATFORM_TRUST_PROXY_HEADERS` / `PLATFORM_TRUSTED_PROXY_HOPS` | `false` / `1` | Take the client address from the trusted `X-Forwarded-For` hop. `CF-Connecting-IP` is used only after the origin lock accepts the request. |
+| `PLATFORM_BLOCKED_CIDRS` | empty | Comma-separated IPs or CIDRs refused with 403. |
+| `PLATFORM_LOGIN_ACCOUNT_RATE_LIMIT` | `0` (off) | Failed sign-ins per account across all addresses before 429 (for example 30). |
+
+Failed sign-ins and access logs record client address, path and user agent. Step-by-step Cloudflare setup: [docs/deploy.md](docs/deploy.md#6-tls-and-proxy). Upgrade notes: [docs/upgrade.md](docs/upgrade.md).
+
 ## Tests
 
 ```bash
@@ -98,7 +111,7 @@ Point `PLATFORM_TEST_DATABASE_URL` at `govagent_app`, not a superuser. The suite
 
 Alembic connects as the superuser in `PLATFORM_DATABASE_URL` and creates `govagent_owner` and `govagent_app` (`LOGIN`, `NOBYPASSRLS`, not superuser). The API and tests connect as `govagent_app`. Override `PLATFORM_OWNER_PASSWORD` and `PLATFORM_APP_PASSWORD` before the first migration when the local defaults are not acceptable.
 
-The image installs `govagent[enterprise]>=3.5.0,<4` from PyPI, pinned and hash-checked through `poetry.lock` (`python scripts/export_requirements.py` regenerates `requirements/`). This repository does not upload `govagent-platform` to PyPI.
+The image installs `govagent[enterprise]>=3.5.1,<4` from PyPI, pinned and hash-checked through `poetry.lock` (`python scripts/export_requirements.py` regenerates `requirements/`). This repository does not upload `govagent-platform` to PyPI.
 
 The public library is [GovAgent](https://github.com/thekakodkar/GovAgent).
 
